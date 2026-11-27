@@ -1,0 +1,2811 @@
+package com.example.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import com.example.model.Badge
+import com.example.model.ClassResource
+import com.example.model.EmergencyAction
+import com.example.model.EmergencyOutboxItem
+import com.example.model.InstructorExam
+import com.example.model.LivingArea
+import com.example.model.OfflineCacheStatus
+import com.example.model.OutboxStatus
+import com.example.model.Quiz
+import com.example.model.QuizQuestion
+import com.example.model.QuizSubmissionResult
+import com.example.model.RedCrescentCenter
+import com.example.model.ScopeType
+import com.example.model.SearchGroundingResult
+import com.example.model.SearchSourceItem
+import com.example.model.StudentExamSubmission
+import com.example.model.ThemeMode
+import com.example.model.Topic
+import com.example.model.TopicStep
+import com.example.model.UserProfile
+import com.example.model.UserRole
+import com.example.model.VideoTimestamp
+import com.example.model.VideoTutorial
+import com.example.data.local.AppDatabase
+import com.example.data.local.CachedExamEntity
+import com.example.data.local.CachedResourceEntity
+import com.example.data.local.FirstAidArticleEntity
+import com.example.data.local.LessonEntity
+import com.example.data.local.EmergencyScenarioEntity
+import com.example.data.local.EmergencySmsTemplateEntity
+import com.example.data.local.RedCrescentCenterEntity
+import com.example.data.local.RegisteredUserEntity
+import com.example.data.local.SavedEmergencyProtocolEntity
+import com.example.data.remote.MtDevApiClient
+import com.example.data.remote.ServerConnectionResult
+import com.example.data.remote.IranianBankGatewayManager
+import com.example.util.FileStorageHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class RegistrationValidationResult(
+    val isValid: Boolean,
+    val errorMessage: String?
+)
+
+class FirstAidRepository(private val context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("first_aid_prefs", Context.MODE_PRIVATE)
+
+    val database = AppDatabase.getInstance(context)
+    val lessonDao = database.lessonDao()
+    val emergencyDao = database.emergencyScenarioDao()
+    val userAccountDao = database.userAccountDao()
+    val cachedResourceDao = database.cachedResourceDao()
+    val cachedExamDao = database.cachedExamDao()
+    val firstAidArticleDao = database.firstAidArticleDao()
+    val emergencyProtocolDao = database.emergencyProtocolDao()
+    val redCrescentCenterDao = database.redCrescentCenterDao()
+    val emergencySmsTemplateDao = database.emergencySmsTemplateDao()
+
+    private val _userProfile = MutableStateFlow(loadUserProfile())
+    val userProfile: StateFlow<UserProfile> = _userProfile.asStateFlow()
+
+    private val _outboxItems = MutableStateFlow<List<EmergencyOutboxItem>>(loadOutboxItems())
+    val outboxItems: StateFlow<List<EmergencyOutboxItem>> = _outboxItems.asStateFlow()
+
+    private val _lastOfflineCacheTimestamp = MutableStateFlow(prefs.getLong("offline_cache_last_synced", 0L))
+
+    fun isNetworkAvailable(): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    fun saveToOutbox(item: EmergencyOutboxItem) {
+        val current = _outboxItems.value.toMutableList()
+        current.removeAll { it.id == item.id }
+        current.add(0, item)
+        _outboxItems.value = current
+        persistOutboxItems(current)
+    }
+
+    fun updateOutboxStatus(id: String, status: OutboxStatus) {
+        val current = _outboxItems.value.map {
+            if (it.id == id) it.copy(
+                status = status,
+                retryCount = if (status == OutboxStatus.ATTEMPTING_SEND) it.retryCount + 1 else it.retryCount,
+                lastAttemptTimestamp = System.currentTimeMillis()
+            ) else it
+        }
+        _outboxItems.value = current
+        persistOutboxItems(current)
+    }
+
+    fun removeOutboxItem(id: String) {
+        val current = _outboxItems.value.filterNot { it.id == id }
+        _outboxItems.value = current
+        persistOutboxItems(current)
+    }
+
+    private fun loadOutboxItems(): List<EmergencyOutboxItem> {
+        val raw = prefs.getString("emergency_outbox_json", null) ?: return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            val list = mutableListOf<EmergencyOutboxItem>()
+            for (i in 0 until array.length()) {
+                val obj = array.getJSONObject(i)
+                list.add(
+                    EmergencyOutboxItem(
+                        id = obj.getString("id"),
+                        targetNumber = obj.optString("targetNumber", "112"),
+                        messageText = obj.getString("messageText"),
+                        latitude = obj.getDouble("latitude"),
+                        longitude = obj.getDouble("longitude"),
+                        timestamp = obj.getLong("timestamp"),
+                        status = try {
+                            OutboxStatus.valueOf(obj.optString("status", OutboxStatus.QUEUED.name))
+                        } catch (e: Exception) {
+                            OutboxStatus.QUEUED
+                        },
+                        retryCount = obj.optInt("retryCount", 0),
+                        lastAttemptTimestamp = obj.optLong("lastAttemptTimestamp", 0L)
+                    )
+                )
+            }
+            list
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun persistOutboxItems(items: List<EmergencyOutboxItem>) {
+        try {
+            val array = JSONArray()
+            for (item in items) {
+                val obj = JSONObject().apply {
+                    put("id", item.id)
+                    put("targetNumber", item.targetNumber)
+                    put("messageText", item.messageText)
+                    put("latitude", item.latitude)
+                    put("longitude", item.longitude)
+                    put("timestamp", item.timestamp)
+                    put("status", item.status.name)
+                    put("retryCount", item.retryCount)
+                    put("lastAttemptTimestamp", item.lastAttemptTimestamp)
+                }
+                array.put(obj)
+            }
+            prefs.edit().putString("emergency_outbox_json", array.toString()).apply()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    val allProvinces = listOf(
+        "تهران", "اصفهان", "خراسان رضوی", "فارس", "آذربایجان شرقی", "خوزستان",
+        "گیلان", "مازندران", "البرز", "کرمان", "آذربایجان غربی", "اردبیل",
+        "ایلام", "بوشهر", "چهارمحال و بختیاری", "خراسان جنوبی", "خراسان شمالی",
+        "زنجان", "سمنان", "سیستان و بلوچستان", "قزوین", "قم", "کردستان",
+        "کرمانشاه", "کهگیلویه و بویراحمد", "گلستان", "لرستان", "مرکزی",
+        "هرمزگان", "همدان", "یزد"
+    )
+
+    // Preloaded Video Tutorials for Complex Procedures
+    val cprVideoTutorial = VideoTutorial(
+        id = "vid_cpr",
+        topicId = "cpr_topic",
+        title = "آموزش ویدیویی عملیات احیای قلبی ریوی (CPR) بزرگسالان",
+        durationText = "۰۳:۴۵",
+        totalSeconds = 225,
+        description = "ویدیو آموزشی گام‌به‌گام ماساژ قلبی با عمق ۵ سانتی‌متر، ریتم ۱۱۰ ضربه در دقیقه و نحوه تنفس نجات‌بخش و دستگاه شوک AED.",
+        keyCheckpoints = listOf(
+            VideoTimestamp(0, "۰۰:۰۰", "بررسی ایمنی صحنه و هوشیاری", "اطمینان از عدم خطر سقوط یا برق‌گرفتگی، تکان دادن آرام شانه و صدا زدن مصدوم"),
+            VideoTimestamp(30, "۰۰:۳۰", "تماس با ۱۱۵ یا ۱۱۲", "درخواست کمک از اطرافیان و فعال‌سازی اسپیکر موبایل"),
+            VideoTimestamp(60, "۰۱:۰۰", "ماساژ قلبی با ریتم ۱۱۰", "قرار دادن پاشنه دست در مرکز جناغ سینه، قفل کردن انگشتان و فشار عمودی"),
+            VideoTimestamp(130, "۰۲:۱۰", "تنفس نجات‌بخش (۳۰ به ۲)", "عقب بردن آرام سر، گرفتن پره‌های بینی و دادن ۲ تنفس ۱ ثانیه‌ای"),
+            VideoTimestamp(185, "۰۳:۰۵", "استفاده از دفیبریلاتور AED", "اتصال پدها به سینه برهنه و پیروی از دستور صوتی شوک دستگاه")
+        )
+    )
+
+    val chokingVideoTutorial = VideoTutorial(
+        id = "vid_choking",
+        topicId = "choking_topic",
+        title = "آموزش ویدیویی مانور هایملیک و رفع خفگی",
+        durationText = "۰۲:۳۰",
+        totalSeconds = 150,
+        description = "راهنمای تصویری اجرای ۵ ضربه بین دو کتف و ۵ فشار شکمی هایملیک در بزرگسالان و نوزادان.",
+        keyCheckpoints = listOf(
+            VideoTimestamp(0, "۰۰:۰۰", "تشخیص خفگی کامل", "عدم توانایی صحبت، سرفه یا تنفس و گرفتن گلو با دو دست"),
+            VideoTimestamp(25, "۰۰:۲۵", "۵ ضربه محکم بین کتف‌ها", "ایستادن پشت مصدوم، خم کردن بالاتنه به جلو و ضربه با پاشنه دست"),
+            VideoTimestamp(65, "۰۱:۰۵", "مانور هایملیک (فشار به داخل و بالا)", "مشت کردن دست بالای ناف و زیر جناغ سینه و کشیدن سریع به داخل و بالا"),
+            VideoTimestamp(110, "۰۱:۵۰", "تکنیک خفگی نوزادان", "خواباندن نوزاد روی ساعد رو به پایین و ۵ ضربه آرام به پشت")
+        )
+    )
+
+    val bleedingVideoTutorial = VideoTutorial(
+        id = "vid_bleeding",
+        topicId = "bleeding_topic",
+        title = "آموزش ویدیویی مهار خونریزی شدید و بستن تورنیکه",
+        durationText = "۰۳:۱۰",
+        totalSeconds = 190,
+        description = "ویدیو آموزشی کنترل خونریزی‌های سرخرگی جهنده با پانسمان فشاری و نحوه استاندارد بستن شریان‌بند (تورنیکه).",
+        keyCheckpoints = listOf(
+            VideoTimestamp(0, "۰۰:۰۰", "ایمنی و دستکش لاتکس", "محافظت فردی در برابر انتقال بیماری‌های خونی"),
+            VideoTimestamp(30, "۰۰:۳۰", "فشار مستقیم با گاز استریل", "اعمال فشار پیوسته و یکنواخت با دو دست بر روی موضع زخم"),
+            VideoTimestamp(75, "۰۱:۱۵", "پانسمان فشاری و باندپیچی", "بستن باند کشی محکم بدون قطع کامل نبض دوردست"),
+            VideoTimestamp(130, "۰۲:۱۰", "بستن اصولی تورنیکه (شریان‌بند)", "قرار دادن ۵ سانتی‌متر بالاتر از زخم، چرخاندن میله تا قطع خونریزی و ثبت ساعت")
+        )
+    )
+
+    val burnsVideoTutorial = VideoTutorial(
+        id = "vid_burns",
+        topicId = "burns_topic",
+        title = "آموزش تصویری مراقبت‌های اورژانسی سوختگی‌ها",
+        durationText = "۰۲:۱۵",
+        totalSeconds = 135,
+        description = "نحوه شستشوی استاندارد با آب جاری ملایم و ممنوعیت‌های حیاتی در سوختگی.",
+        keyCheckpoints = listOf(
+            VideoTimestamp(0, "۰۰:۰۰", "خنک کردن با آب جاری", "۱۰ الی ۲۰ دقیقه زیر آب خنک شیر (هرگز از یخ استفاده نکنید)"),
+            VideoTimestamp(45, "۰۰:۴۵", "خارج کردن اشیای تنگ", "درآوردن فوری ساعت، انگشتر و کمربند قبل از تورم بافت"),
+            VideoTimestamp(90, "۰۱:۳۰", "پوشش استریل و محافظت", "قراردادن گاز استریل یا سلفون تمیز آشپزخانه بدون فشار")
+        )
+    )
+
+    val allBadges = listOf(
+        Badge(
+            id = "first_step",
+            title = "شروع مسیر",
+            description = "ثبت‌نام رسمی و ورود به سامانه آموزش امداد و نجات",
+            iconEmoji = "🌱",
+            pointsAwarded = 30,
+            requirementDescription = "تکمیل ثبت‌نام با کد ملی و شماره موبایل"
+        ),
+        Badge(
+            id = "first_lesson",
+            title = "دانش‌آموخته امداد",
+            description = "مطالعه و اتمام اولین ماژول آموزشی",
+            iconEmoji = "📘",
+            pointsAwarded = 50,
+            requirementDescription = "پایان مطالعه ۱ درس"
+        ),
+        Badge(
+            id = "first_quiz",
+            title = "سنجش مهارت",
+            description = "شرکت در اولین آزمون با موفقیت",
+            iconEmoji = "🎯",
+            pointsAwarded = 50,
+            requirementDescription = "پاسخ به سوالات یک آزمون"
+        ),
+        Badge(
+            id = "perfect_score",
+            title = "نمره درخشان ۱۰۰٪",
+            description = "کسب نمره کامل ۱۰۰٪ در آزمون بدون هیچ پاسخ غلط",
+            iconEmoji = "🌟",
+            pointsAwarded = 100,
+            requirementDescription = "پاسخ صحیح به تمام سوالات یک آزمون"
+        ),
+        Badge(
+            id = "cpr_master",
+            title = "متخصص احیا (CPR)",
+            description = "تسلط بر عملیات احیای قلبی ریوی و ماساژ قلبی",
+            iconEmoji = "❤️",
+            pointsAwarded = 80,
+            requirementDescription = "قبولی در آزمون احیای قلبی ریوی"
+        ),
+        Badge(
+            id = "choking_hero",
+            title = "ناجی تنفس",
+            description = "مهارت در نجات مصدوم از خفگی و مانور هایملیک",
+            iconEmoji = "🫁",
+            pointsAwarded = 80,
+            requirementDescription = "قبولی در آزمون خفگی و رفع انسداد"
+        ),
+        Badge(
+            id = "emergency_prepared",
+            title = "آماده‌باش کامل",
+            description = "مطالعه تمام ۴ سناریوی حیاتی در بخش کمک کنید",
+            iconEmoji = "🛡️",
+            pointsAwarded = 100,
+            requirementDescription = "مرور مباحث خفگی، عدم پاسخگویی، تنفس غیرطبیعی و خونریزی"
+        ),
+        Badge(
+            id = "grand_master",
+            title = "امدادگر برتر هلال احمر",
+            description = "کسب حداقل ۴۰۰ امتیاز در سامانه آموزش",
+            iconEmoji = "🏆",
+            pointsAwarded = 200,
+            requirementDescription = "کسب مجموع امتیاز ۴۰۰ به بالا"
+        )
+    )
+
+    val emergencyTopics = listOf(
+        EmergencyAction(
+            id = "em_choking",
+            title = "خفگی‌ها (انسداد راه هوایی)",
+            subtitle = "اقدامات فوری در انسداد راه تنفس در بزرگسالان و نوزادان (choking)",
+            targetGroup = "بزرگسالان، کودکان، نوزادان",
+            priority = 1,
+            criticalNotice = "اگر فرد نمی‌تواند صحبت کند، نفس بکشد یا سرفه مؤثر کند، سریعاً دست به کار شوید و با ۱۱۵ یا ۱۱۲ تماس بگیرید.",
+            steps = listOf(
+                "علائم را ارزیابی کنید: از فرد بپرسید «آیا در حال خفه شدن هستید؟». اگر توان صحبت ندارد، دست‌هایش را روی گلویش گذاشته و دچار خفگی کامل است.",
+                "۵ ضربه بین دو کتف: پشت مصدوم بایستید، یک دست را روی سینه او قرار داده و مصدوم را کمی به جلو خم کنید. با پاشنه دست دیگر ۵ ضربه محکم بین دو کتف وارد کنید.",
+                "۵ فشار شکمی (مانور هایملیک): پشت مصدوم بایستید. یک دست را مشت کرده بالای ناف و زیر جناغ سینه بگذارید. دست دیگر را روی آن قرار داده و ۵ بار سریع به سمت داخل و بالا بکشید.",
+                "چرخه را تکرار کنید: ضربات بین کتف و فشارهای شکمی را تا خروج جسم خارجی ادامه دهید.",
+                "در صورت بیهوش شدن مصدوم: مصدوم را آرام روی زمین بخوابانید، با ۱۱۵ یا ۱۱۲ تماس بگیرید و بلافاصله احیای قلبی ریوی (CPR) را آغاز کنید."
+            ),
+            redCrescentTip = "برای نوزادان زیر یک سال، به جای هایملیک، نوزاد را روی ساعد رو به پایین نگه داشته و ۵ ضربه بین کتف، سپس برگردانده و ۵ فشار سینه وارد کنید.",
+            videoTutorial = chokingVideoTutorial,
+            category = "انسداد تنفسی"
+        ),
+        EmergencyAction(
+            id = "em_unresponsive_breathing",
+            title = "عدم پاسخگویی با تنفس طبیعی",
+            subtitle = "قرار دادن مصدوم در وضعیت بهبودی و ریکاوری (Recovery Position)",
+            targetGroup = "تمام سنین غیر پاسخگو با تنفس سالم",
+            priority = 2,
+            criticalNotice = "مصدوم بیهوش است اما قفسه سینه او به طور منظم بالا و پایین می‌رود. باید راه هوایی باز بماند تا زبان یا استفراغ باعث خفگی نشود.",
+            steps = listOf(
+                "پاسخگویی را بررسی کنید: به آرامی شانه‌های مصدوم را تکان داده و با صدای بلند بگویید: «حالتان خوب است؟»",
+                "تنفس را ۱۰ ثانیه بررسی کنید: سر را به عقب خم کرده و چانه را بالا بکشید. نگاه کنید، گوش دهید و جریان هوا را روی گونه خود احساس کنید.",
+                "اگر تنفس دارد، وضعیت ریکاوری دهید: دست نزدیک به خودتان را با زاویه ۹۰ درجه قرار دهید.",
+                "دست دورتر را روی سینه آورده و پشت دست را زیر گونه مصدوم بگذارید.",
+                "زانوی دورتر را خم کرده و مصدوم را به آرامی به سمت خود بچرخانید تا به پهلو قرار گیرد.",
+                "سر را کمی به عقب خم کنید تا راه هوایی باز بماند و دهان رو به پایین باشد تا مایعات تخلیه شود.",
+                "با ۱۱۵ یا ۱۱۲ تماس بگیرید و تا رسیدن امدادگران هر دقیقه تنفس را مجدداً چک کنید."
+            ),
+            redCrescentTip = "هرگز مصدومی را که مشکوک به آسیب ستون فقرات یا گردن است بدون مهارت تکان ندهید مگر آنکه تنفس او به خطر افتاده باشد.",
+            category = "بیهوشی و ریکاوری"
+        ),
+        EmergencyAction(
+            id = "em_unresponsive_abnormal_breathing",
+            title = "تنفس غیر طبیعی یا قطع تنفس (CPR)",
+            subtitle = "عملیات احیای قلبی ریوی و فشردن قفسه سینه با ریتم ۱۰۰ تا ۱۲۰",
+            targetGroup = "ایست قلبی ناگهانی - شرایط بحرانی",
+            priority = 1,
+            criticalNotice = "خس‌خس کردن یا تنفس منقطع (Gasping) تنفس طبیعی نیست! فوراً احیای قلبی ریوی را آغاز کنید. هر ثانیه برای بقای مغز حیاتی است.",
+            steps = listOf(
+                "ایمنی صحنه را چک کنید و بلافاصله با ۱۱۵ (اورژانس) یا ۱۱۲ (هلال احمر) تماس بگیرید و تلفن را روی بلندگو قرار دهید.",
+                "مصدوم را روی سطحی صاف و محکم به پشت بخوابانید.",
+                "پاشنه یک دست را در مرکز قفسه سینه (روی نیمه پایینی جناغ) قرار دهید. دست دیگر را روی آن گذاشته و انگشتان را قفل کنید.",
+                "با بازوهای کاملاً صاف و عمود بر بدن، قفسه سینه را با سرعت ۱۰۰ الی ۱۲۰ بار در دقیقه و عمق ۵ تا ۶ سانتی‌متر فشار دهید.",
+                "اجازه دهید قفسه سینه پس از هر فشار کاملاً بالا بیاید.",
+                "۳۰ بار ماساژ قلبی انجام دهید، سپس سر را به عقب برده و ۲ تنفس مصنوعی آرام بدهید (در صورت عدم تمایل به تنفس مصنوعی، ماساژ مداوم را ادامه دهید).",
+                "اگر دستگاه دفیبریلاتور خودکار (AED) در دسترس است فوراً پدها را بچسبانید و از دستورات صوتی آن پیروی کنید."
+            ),
+            hasCprMetronome = true,
+            redCrescentTip = "برای حفظ ریتم استاندارد، می‌توانید مترونوم تعبیه شده در این بخش را فعال کنید (۱۱۰ ضربه در دقیقه).",
+            videoTutorial = cprVideoTutorial,
+            category = "احیای قلبی و تنفسی"
+        ),
+        EmergencyAction(
+            id = "em_severe_bleeding",
+            title = "خونریزی شدید و جهنده",
+            subtitle = "مهار سریع خونریزی با فشار مستقیم، پانسمان فشاری و تورنیکه",
+            targetGroup = "تروما، تصادفات و بریدگی‌های عمیق",
+            priority = 1,
+            criticalNotice = "خونریزی شریانی و جهنده می‌تواند ظرف چند دقیقه جان مصدوم را بگیرد. کنترل فوری خونریزی اولویت اول است.",
+            steps = listOf(
+                "فشار مستقیم فوری: با استفاده از یک پارچه یا گاز استریل تمیز، با دو دست محکم روی محل زخم فشار بیاورید.",
+                "پانسمان فشاری: با باندکشی یا پارچه، پانسمان را محکم دور زخم بپیچید تا فشار پایدار بماند.",
+                "اگر خون از پانسمان اول بیرون زد: پانسمان اول را هرگز برندارید؛ گاز و بانداژ دوم را روی همان قبلی ببندید.",
+                "بالا نگه داشتن عضو: در صورتی که شکستگی وجود ندارد، عضو در حال خونریزی را بالاتر از سطح قلب نگه دارید.",
+                "استفاده از تورنیکه (شریان‌بند): در صورت خونریزی مرگبار اندام‌ها (دست یا پا) که با فشار بند نمی‌آید، تورنیکه را ۵ تا ۷ سانتی‌متر بالاتر از زخم ببندید و تا قطع خونریزی محکم کنید. زمان بستن را یادداشت کنید.",
+                "جلوگیری از شوک: مصدوم را گرم نگه دارید، پاهایش را کمی بالاتر بگذارید و سریعاً با ۱۱۵ یا ۱۱۲ تماس بگیرید."
+            ),
+            redCrescentTip = "هرگز جسم فرورفته در بدن را خارج نکنید! اطراف جسم را با پانسمان ثابت کنید تا مانع جابجایی آن شود.",
+            videoTutorial = bleedingVideoTutorial,
+            category = "تروما و خونریزی"
+        ),
+        EmergencyAction(
+            id = "em_fracture",
+            title = "شکستگی‌ها و آتل‌بندی (Fracture)",
+            subtitle = "بی‌حرکت‌سازی عضو آسیب‌دیده، جلوگیری از آسیب عروقی و آتل‌بندی ایمن (fracture)",
+            targetGroup = "تروما، سقوط، تصادفات و آسیب‌های ورزشی",
+            priority = 2,
+            criticalNotice = "در شکستگی‌های باز (خروج استخوان از پوست) یا مشکوک به آسیب ستون فقرات، هرگز عضو را جا نیندازید و مصدوم را بی‌حرکت نگه دارید. (fracture / splint)",
+            steps = listOf(
+                "بی‌حرکت نگه داشتن محل آسیب: از مصدوم بخواهید عضو آسیب‌دیده را تکان ندهد و با دست از بالا و پایین مفصل حمایت کنید.",
+                "کنترل خونریزی بدون فشار روی استخوان بیرون‌زده: در شکستگی باز، اطراف زخم را با گاز استریل بپوشانید.",
+                "آتل‌بندی اصولی (Splinting): یک تخته یا جسم محکم را طوری ببندید که یک مفصل بالاتر و یک مفصل پایین‌تر از محل شکستگی را ثابت کند.",
+                "بررسی گردش خون انتهایی: رنگ، دما و نبض انگشتان را بعد از بستن باند آتل کنترل کنید تا بیش از حد سفت نباشد.",
+                "استفاده از کیسه یخ غیرمستقیم (پیچیده در پارچه) جهت کاهش تورم و درد تا رسیدن اورژانس ۱۱۵."
+            ),
+            redCrescentTip = "هرگز برای جا انداختن استخوان شکسته تلاش نکنید؛ این کار می‌تواند به رگ‌ها و اعصاب اطراف آسیب جبران‌ناپذیر بزند.",
+            category = "تروما و شکستگی"
+        ),
+        EmergencyAction(
+            id = "em_burns",
+            title = "سوختگی‌های حرارتی و شیمیایی (Burns)",
+            subtitle = "خنک‌سازی فوری با آب روان ملایم و پانسمان استریل بدون چسبندگی (burns)",
+            targetGroup = "سوختگی پوستی، آب جوش، آتش‌سوزی و مواد شیمیایی",
+            priority = 2,
+            criticalNotice = "سوختگی وسیع، سوختگی صورت/راه هوایی و برق‌گرفتگی نیازمند تماس فوری با ۱۱۵ است. هرگز از یخ یا خمیردندان استفاده نکنید. (burns)",
+            steps = listOf(
+                "دور کردن مصدوم از منبع حرارت یا قطع جریان برق با رعایت کامل ایمنی.",
+                "خنک کردن فوری موضع زیر آب روان خنک و ملایم به مدت ۱۰ تا ۲۰ دقیقه.",
+                "خارج کردن آرام ساعت، انگشتر و لباس‌های غیرچسبیده پیش از شروع تورم.",
+                "پوشاندن محل با گاز استریل نچسب یا سلفون تمیز بدون ترکاندن تاول‌ها."
+            ),
+            redCrescentTip = "از ریختن روغن، کره، آرد یا خمیردندان روی سوختگی به شدت پرهیز کنید زیرا گرما را حبس کرده و خطر عفونت را بالا می‌برد.",
+            videoTutorial = burnsVideoTutorial,
+            category = "سوختگی و حوادث"
+        )
+    )
+
+    val learningTopics = listOf(
+        Topic(
+            id = "home_kit",
+            title = "کیت خانگی",
+            shortDesc = "اقلام کیت های اولیه و آمادگی اضطراری که باید در یک کیت خانگی باشد.",
+            category = "تجهیزات و آمادگی",
+            iconName = "kit",
+            points = 50,
+            overview = "یک جعبه کمک‌های اولیه خانگی آماده می‌تواند در دقایق نخست بروز حادثه تفاوت بین مرگ و زندگی را رقم بزند. همه اعضای خانواده باید محل قرارگیری کیت را بدانند.",
+            items = listOf(
+                "گاز استریل و پد زخم در اندازه‌های مختلف",
+                "باند کشی و چسب زخم ضدآب",
+                "دستکش یکبار مصرف لاتکس یا نیتریل (حداقل ۴ جفت)",
+                "محلول ضدعفونی‌کننده (پوویدون آیودین یا سرم شستشو)",
+                "قیچی امداد با نوک گرد و پنس",
+                "دماسنج پزشکی دیجیتال",
+                "پتوی نجات حرارتی آلومینیومی",
+                "ماسک محافظ احیای قلبی (Pocket Mask)",
+                "چراغ قوه با باتری اضافی",
+                "دفترچه راهنمای کمک‌های اولیه و لیست شماره‌های اضطراری"
+            ),
+            steps = listOf(
+                TopicStep(
+                    stepNumber = 1,
+                    title = "انتخاب محل مناسب",
+                    description = "کیت را در مکانی خشک، خنک و دور از تابش مستقیم آفتاب قرار دهید. کیت نباید در حمام قرار گیرد زیرا رطوبت داروها را فاسد می‌کند.",
+                    caution = "کیت را دور از دسترس کودکان خردسال اما در دسترس سریع بزرگسالان بگذارید."
+                ),
+                TopicStep(
+                    stepNumber = 2,
+                    title = "بازبینی دوره‌ای ۶ ماهه",
+                    description = "هر شش ماه یک‌بار تاریخ انقضای چسب‌ها، پمادها و داروها را بررسی کرده و اقلام مصرف شده را فوراً جایگزین نمایید."
+                ),
+                TopicStep(
+                    stepNumber = 3,
+                    title = "آموزش به اعضای خانواده",
+                    description = "کاربرد هر یک از ابزارهای داخل کیت (مانند طرز استفاده از باند کشی یا پنس) را به سایر افراد خانه آموزش دهید."
+                )
+            ),
+            dos = listOf(
+                "کیت را در بسته‌ای ضدآب و با رنگ مشخص (قرمز یا با علامت هلال احمر) نگهداری کنید.",
+                "شماره تماس پزشک خانواده و ۱۱۲ هلال احمر را درون درب کیت بچسبانید.",
+                "داروهای خاص بیماری اعضای خانواده (مانند اسپری آسم یا انسولین) را در بخش مجزا اضافه کنید."
+            ),
+            donts = listOf(
+                "از مصرف داروهای تاریخ‌گذشته داخل کیت خودداری کنید.",
+                "کیت را در صندوق قفل‌شده نگذارید تا در شرایط اضطراری بلافاصله قابل استفاده باشد.",
+                "از قرار دادن اشیای سنگین یا تیز بدون روکش در کنار وسایل استریل بپرهیزید."
+            ),
+            emergencyTips = listOf(
+                "در سفرهای جاده‌ای حتماً یک کیت سفری جمع‌وجور در خودرو داشته باشید.",
+                "برای مناطق زلزله‌خیز، یک کوله نجات خانگی ۷۲ ساعته تهیه نمایید."
+            ),
+            videoTutorial = null,
+            quiz = Quiz(
+                id = "quiz_home_kit",
+                topicId = "home_kit",
+                title = "آزمون کیت خانگی و تجهیزات",
+                questions = listOf(
+                    QuizQuestion(
+                        id = 1,
+                        questionText = "بهترین مکان برای نگهداری جعبه کمک‌های اولیه خانگی کدام است؟",
+                        options = listOf(
+                            "داخل حمام به خاطر تمیزی محیط",
+                            "مکانی خشک و خنک، دور از دسترس اطفال و در دسترس سریع بزرگسالان",
+                            "صندوق عقب خودرو در تمام فصول سال",
+                            "کمد قفل شده در زیرزمین"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "محیط‌های مرطوب مانند حمام باعث فاسد شدن داروها و استریل نبودن پانسمان‌ها می‌شود."
+                    ),
+                    QuizQuestion(
+                        id = 2,
+                        questionText = "هر چند وقت یک‌بار باید تاریخ انقضای اقلام کیت کمک‌های اولیه بررسی شود؟",
+                        options = listOf(
+                            "هر ۵ سال یک بار",
+                            "نیازی به بررسی ندارد",
+                            "هر ۶ ماه یک‌بار",
+                            "فقط بعد از وقوع حادثه"
+                        ),
+                        correctOptionIndex = 2,
+                        explanation = "بررسی شش‌ماهه اطمینان می‌دهد که داروها و پانسمان‌ها همیشه سالم و قابل استفاده هستند."
+                    ),
+                    QuizQuestion(
+                        id = 3,
+                        questionText = "کدام وسیله برای محافظت امدادگر در حین تنفس مصنوعی در کیت خانگی ضروری است؟",
+                        options = listOf(
+                            "ماسک محافظ احیا (Pocket Mask / Barrier Device)",
+                            "دستمال کاغذی معمولی",
+                            "باند کشی",
+                            "پنس فلزی"
+                        ),
+                        correctOptionIndex = 0,
+                        explanation = "ماسک جیبی احیا مانع از انتقال بیماری‌ها میان امدادگر و مصدوم در حین تنفس دهان به دهان می‌شود."
+                    )
+                )
+            )
+        ),
+        Topic(
+            id = "cpr_topic",
+            title = "احیای قلبی ریوی (CPR)",
+            shortDesc = "مراحل پایه حفظ حیات در صورت ایست قلبی و تنفسی.",
+            category = "اقدامات حیات‌بخش",
+            iconName = "cpr",
+            points = 60,
+            overview = "ایست قلبی وضعیتی است که در آن قلب به طور ناگهانی متوقف شده و خون به مغز نمی‌رسد. شروع سریع ماساژ قلبی شانس زنده ماندن را بیش از دو برابر افزایش می‌دهد. (cpr / cardiac arrest)",
+            steps = listOf(
+                TopicStep(
+                    stepNumber = 1,
+                    title = "بررسی ایمنی صحنه و هوشیاری",
+                    description = "اطمینان یابید صحنه برای شما امن است. شانه‌های فرد را با ملایمت تکان داده و صدا بزنید."
+                ),
+                TopicStep(
+                    stepNumber = 2,
+                    title = "تماس فوری با ۱۱۵ یا ۱۱۲",
+                    description = "از فردی مشخص بخواهید با اورژانس تماس بگیرد یا خودتان تلفن را روی اسپیکر بگذارید."
+                ),
+                TopicStep(
+                    stepNumber = 3,
+                    title = "شروع ماساژ قلبی (فشار قفسه سینه)",
+                    description = "۳۰ فشار قوی و سریع با عمق ۵ الی ۶ سانتی‌متر و ریتم ۱۰۰ تا ۱۲۰ بار در دقیقه در مرکز سینه وارد کنید."
+                ),
+                TopicStep(
+                    stepNumber = 4,
+                    title = "دادن ۲ تنفس نجات‌بخش",
+                    description = "سر را به عقب برده، بینی را بگیرید و ۲ بار تنفس آرام به مدت ۱ ثانیه بدهید تا بالا آمدن سینه را ببینید."
+                )
+            ),
+            dos = listOf(
+                "دست‌ها را در مرکز سینه بگذارید و از وزن بالاتنه برای فشار استفاده کنید.",
+                "اجازه دهید قفسه سینه بعد از هر فشار به طور کامل برگردد.",
+                "در صورت خستگی، هر ۲ دقیقه جای خود را با امدادگر دیگری عوض کنید."
+            ),
+            donts = listOf(
+                "بیش از ۱۰ ثانیه ماساژ قلبی را برای بررسی تنفس یا نبض متوقف نکنید.",
+                "بر روی دنده‌ها یا انتهای جناغ سینه فشار وارد نکنید."
+            ),
+            emergencyTips = listOf(
+                "اگر مایل به دادن تنفس مصنوعی نیستید، فقط ماساژ قلبی پیوسته (Hands-only CPR) را تا رسیدن اورژانس ادامه دهید."
+            ),
+            videoTutorial = cprVideoTutorial,
+            quiz = Quiz(
+                id = "quiz_cpr",
+                topicId = "cpr_topic",
+                title = "آزمون تخصصی احیای قلبی ریوی",
+                questions = listOf(
+                    QuizQuestion(
+                        id = 1,
+                        questionText = "نسبت فشردن قفسه سینه به تنفس مصنوعی در بزرگسالان چقدر است؟",
+                        options = listOf(
+                            "۱۵ فشار و ۲ تنفس",
+                            "۳۰ فشار و ۲ تنفس",
+                            "۵ فشار و ۱ تنفس",
+                            "۵۰ فشار بدون تنفس"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "استاندارد بین‌المللی احیا برای بزرگسالان، ۳۰ بار ماساژ و ۲ بار تنفس است."
+                    ),
+                    QuizQuestion(
+                        id = 2,
+                        questionText = "سرعت استاندارد فشردن قفسه سینه در دقیقه چند بار است؟",
+                        options = listOf(
+                            "۶۰ تا ۷۰ بار",
+                            "۱۰۰ تا ۱۲۰ بار در دقیقه",
+                            "۱۵۰ تا ۱۸۰ بار",
+                            "۸۰ بار در دقیقه"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "ریتم ۱۰۰ الی ۱۲۰ بار در دقیقه بهترین خونرسانی به مغز و قلب را تضمین می‌کند."
+                    ),
+                    QuizQuestion(
+                        id = 3,
+                        questionText = "عمق مناسب فشار قفسه سینه در بزرگسالان چقدر است؟",
+                        options = listOf(
+                            "۱ تا ۲ سانتی‌متر",
+                            "۵ الی ۶ سانتی‌متر",
+                            "۱۰ تا ۱۲ سانتی‌متر",
+                            "تا جایی که دنده‌ها بشکند"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "عمق ۵ تا ۶ سانتی‌متر (حدود ۲ اینچ) برای تخلیه بطن‌ها و بازگشت خون ضروری است."
+                    )
+                )
+            )
+        ),
+        Topic(
+            id = "choking_topic",
+            title = "خفگی و انسداد راه هوایی",
+            shortDesc = "نحوه انجام مانور هایملیک در بزرگسالان و نوزادان.",
+            category = "انسداد تنفسی",
+            iconName = "choking",
+            points = 50,
+            overview = "خفگی زمانی رخ می‌دهد که لقمه غذا یا جسم خارجی راه نای را مسدود کند. علامت جهانی خفگی قرار دادن دو دست دور گردن است. (choking / heimlich)",
+            steps = listOf(
+                TopicStep(
+                    stepNumber = 1,
+                    title = "تشخیص انسداد خفیف از شدید",
+                    description = "اگر مصدوم می‌تواند سرفه کند، او را تشویق به سرفه کنید و هیچ ضربه‌ای وارد نکنید."
+                ),
+                TopicStep(
+                    stepNumber = 2,
+                    title = "۵ ضربه به پشت",
+                    description = "پشت او بایستید، یک دست روی سینه بگذارید و با پاشنه دست دیگر ۵ بار محکم بین دو کتف بزنید."
+                ),
+                TopicStep(
+                    stepNumber = 3,
+                    title = "۵ فشار شکمی (هایملیک)",
+                    description = "دست مشت شده را بالای ناف گذاشته و سریع به سمت داخل و بالا بکشید."
+                )
+            ),
+            dos = listOf(
+                "در زنان باردار یا افراد بسیار چاق، فشار را روی جناغ سینه (مشابه CPR) وارد کنید نه روی شکم.",
+                "در کودکان بالای ۱ سال نیروی فشار را متناسب با جثه کودک کاهش دهید."
+            ),
+            donts = listOf(
+                "هرگز انگشت خود را کورکورانه در دهان مصدوم نچرخانید زیرا ممکن است جسم را بیشتر به داخل هل دهید."
+            ),
+            emergencyTips = listOf(
+                "اگر تنها بودید و دچار خفگی شدید، لبه یک صندلی محکم را زیر جناغ و بالای ناف خود قرار داده و به سرعت به پایین فشار دهید."
+            ),
+            videoTutorial = chokingVideoTutorial,
+            quiz = Quiz(
+                id = "quiz_choking",
+                topicId = "choking_topic",
+                title = "آزمون مدیریت خفگی و هایملیک",
+                questions = listOf(
+                    QuizQuestion(
+                        id = 1,
+                        questionText = "اگر مصدوم بتواند با صدای بلند سرفه کند، بهترین اقدام چیست؟",
+                        options = listOf(
+                            "فورا به پشت او بکوبید",
+                            "او را تشویق به سرفه کردن ادامه دهید و مداخله فیزیکی نکنید",
+                            "به او یک لیوان آب بدهید",
+                            "مانور هایملیک را آغاز کنید"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "سرفه مؤثرترین و قوی‌ترین مکانیزم طبیعی بدن برای خروج جسم خارجی از راه تنفس است."
+                    ),
+                    QuizQuestion(
+                        id = 2,
+                        questionText = "محل قرار دادن دست برای مانور هایملیک در بزرگسالان کجاست؟",
+                        options = listOf(
+                            "پایین شکم نزدیک مثانه",
+                            "درست بالای ناف و زیر استخوان جناغ سینه",
+                            "روی گردن",
+                            "روی دنده‌های سمت چپ"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "فشار در بالای ناف پرده دیافراگم را به بالا رانده و هوای باقیمانده در ریه را مثل تلمبه تخلیه می‌کند."
+                    )
+                )
+            )
+        ),
+        Topic(
+            id = "bleeding_topic",
+            title = "خونریزی و زخم‌ها",
+            shortDesc = "مهار انواع خونریزی‌های سرخرگی، سیاهرگی و شوک ناشی از آن.",
+            category = "تروما و جراحات",
+            iconName = "bleeding",
+            points = 50,
+            overview = "از دست دادن بیش از ۲۰ درصد حجم خون می‌تواند منجر به شوک کشنده شود. مهار سریع خونریزی با پانسمان فشاری اولویت امدادی است. (bleeding / hemorrhage)",
+            steps = listOf(
+                TopicStep(
+                    stepNumber = 1,
+                    title = "فشار مستقیم بر زخم",
+                    description = "یک گاز استریل روی زخم گذاشته و با پاشنه دست فشار یکنواخت وارد کنید."
+                ),
+                TopicStep(
+                    stepNumber = 2,
+                    title = "پانسمان فشاری محکم",
+                    description = "با باند کشی پانسمان را دور اندام ببندید به گونه‌ای که نبض انتهایی قطع نشود اما خونریزی متوقف گردد."
+                ),
+                TopicStep(
+                    stepNumber = 3,
+                    title = "مدیریت شوک خونریزی",
+                    description = "مصدوم را بخوابانید، پاهایش را ۲۰ تا ۳۰ سانتی‌متر بالا ببرید و او را با پتو گرم نگه دارید."
+                )
+            ),
+            dos = listOf(
+                "برای محافظت از خود همیشه از دستکش لاتکس استفاده کنید.",
+                "در صورت خونریزی شدید بلافاصله با ۱۱۵ یا ۱۱۲ تماس بگیرید."
+            ),
+            donts = listOf(
+                "پانسمان خونی شده را هرگز جدا نکنید؛ گاز جدید را روی قبلی بگذارید.",
+                "روی زخم‌ها آرد، پودر یا مواد سنتی نریزید."
+            ),
+            emergencyTips = listOf(
+                "در قطع عضو، عضو بریده شده را درون کیسه پلاستیکی خشک گذاشته و کیسه را درون ظرف یخ و آب قرار دهید."
+            ),
+            videoTutorial = bleedingVideoTutorial,
+            quiz = Quiz(
+                id = "quiz_bleeding",
+                topicId = "bleeding_topic",
+                title = "آزمون مهار خونریزی و شوک",
+                questions = listOf(
+                    QuizQuestion(
+                        id = 1,
+                        questionText = "اگر خون از اولین گاز استریل گذاشته شده نشت کند، چه باید کرد؟",
+                        options = listOf(
+                            "پانسمان اول را برداشته و پانسمان جدید بگذارید",
+                            "پانسمان اول را نگه داشته و پد دوم را روی آن قرار دهید و محکم فشار دهید",
+                            "زخم را با آب داغ بشویید",
+                            "فشار را رها کنید"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "برداشتن پانسمان اول لخته‌های تشکیل شده اولیه را پاره کرده و شدت خونریزی را تشدید می‌کند."
+                    ),
+                    QuizQuestion(
+                        id = 2,
+                        questionText = "در فردی که دچار شوک ناشی از خونریزی شده، پاهای او را چقدر بالا می‌بریم؟",
+                        options = listOf(
+                            "بالا بردن پا ممنوع است",
+                            "حدود ۲۰ الی ۳۰ سانتی‌متر (در صورت عدم شکستگی ستون فقرات یا پا)",
+                            "کاملاً عمودی به دیوار تکیه دهید",
+                            "باید سر را آویزان کرد"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "بالا بردن مختصر پاها به بازگشت خون وریدی به سمت اندام‌های حیاتی مثل مغز و قلب کمک می‌کند."
+                    )
+                )
+            )
+        ),
+        Topic(
+            id = "burns_topic",
+            title = "سوختگی‌ها و تاول‌ها",
+            shortDesc = "مراقبت‌های اورژانسی در سوختگی‌های حرارتی، شیمیایی و الکتریکی.",
+            category = "حوادث و تروما",
+            iconName = "burns",
+            points = 50,
+            overview = "اقدام اولیه در سوختگی خنک کردن فوری با آب خنک روان است تا عمق آسیب بافتی کاهش یابد. (burns / scald)",
+            steps = listOf(
+                TopicStep(
+                    stepNumber = 1,
+                    title = "خنک کردن با آب روان",
+                    description = "محل سوختگی را فوراً به مدت ۱۰ الی ۲۰ دقیقه زیر آب خنک شیر (نه آب یخ) بگیرید."
+                ),
+                TopicStep(
+                    stepNumber = 2,
+                    title = "خارج کردن زیورآلات و لباس‌های شل",
+                    description = "انگشتر، ساعت و کمربند را قبل از متورم شدن خارج کنید."
+                ),
+                TopicStep(
+                    stepNumber = 3,
+                    title = "پوشاندن با پوشش استریل یا نایلون تمیز",
+                    description = "یک گاز استریل یا سلفون تمیز آشپزخانه را بدون فشار روی محل بگذارید."
+                )
+            ),
+            dos = listOf(
+                "از آب با دمای ملایم (۱۵ تا ۲۵ درجه) استفاده کنید.",
+                "در سوختگی‌های درجه ۲ و ۳ وسیع بلافاصله با ۱۱۵ تماس بگیرید."
+            ),
+            donts = listOf(
+                "هرگز روی سوختگی خمیر دندان، سیب‌زمینی، کره یا روغن نمالید.",
+                "تاول‌ها را هرگز نترکانید زیرا سد دفاعی پوست در برابر عفونت هستند.",
+                "از قرار دادن مستقیم تکه‌های یخ روی بافت سوخته به شدت پرهیز کنید."
+            ),
+            emergencyTips = listOf(
+                "در سوختگی شیمیایی، پودر خشک را ابتدا برس بکشید و سپس حداقل ۲۰ دقیقه شستشوی مداوم انجام دهید."
+            ),
+            videoTutorial = burnsVideoTutorial,
+            quiz = Quiz(
+                id = "quiz_burns",
+                topicId = "burns_topic",
+                title = "آزمون مدیریت سوختگی‌ها",
+                questions = listOf(
+                    QuizQuestion(
+                        id = 1,
+                        questionText = "اولین و بهترین اقدام در مواجهه با سوختگی حرارتی چیست؟",
+                        options = listOf(
+                            "مالیدن خمیر دندان روی زخم",
+                            "گذاشتن تکه‌های یخ روی پوست",
+                            "خنک کردن محل با آب روان ولرم به مدت ۱۰ تا ۲۰ دقیقه",
+                            "ترکاندن تاول‌ها"
+                        ),
+                        correctOptionIndex = 2,
+                        explanation = "آب روان ملایم گرمای انباشته شده در بافت‌ها را دفع کرده و درد را کاهش می‌دهد."
+                    ),
+                    QuizQuestion(
+                        id = 2,
+                        questionText = "چرا گذاشتن مستقیم یخ روی سوختگی خطرناک است؟",
+                        options = listOf(
+                            "چون یخ آب می‌شود و لباس کثیف می‌شود",
+                            "چون سرمازدگی بافتی و تنگی عروق ایجاد کرده و تخریب بافت را تشدید می‌کند",
+                            "هیچ خطری ندارد و کار درستی است",
+                            "چون باعث تب در مصدوم می‌شود"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "یخ به بافت پوستی آسیب دیده صدمه مضاعف زده و جریان خون مویرگی را مسدود می‌سازد."
+                    )
+                )
+            )
+        ),
+        Topic(
+            id = "fracture_topic",
+            title = "شکستگی‌ها و آتل‌بندی",
+            shortDesc = "اصول بی‌حرکت‌سازی، آتل‌بندی و مراقبت از شکستگی‌های باز و بسته.",
+            category = "حوادث و تروما",
+            iconName = "fracture",
+            points = 55,
+            overview = "شکستگی به معنی گسست در تداوم استخوان است. آتل‌بندی صحیح از آسیب به رگ‌ها و اعصاب جلوگیری می‌کند. (fracture / splint)",
+            items = listOf(
+                "آتل استاندارد یا چوب صاف با پوشش نرم",
+                "باند مثلثی و باند کشی جهت تثبیت",
+                "پد گاز استریل برای شکستگی‌های باز",
+                "کیسه یخ با محافظ پارچه‌ای"
+            ),
+            steps = listOf(
+                TopicStep(
+                    stepNumber = 1,
+                    title = "ارزیابی و بی‌حرکت‌سازی",
+                    description = "اندام آسیب‌دیده را بدون وارد کردن فشار در همان وضعیتی که پیدا شده ثابت نگه دارید.",
+                    caution = "در صورت شک به آسیب گردن یا ستون فقرات، مصدوم را جابه‌جا نکنید."
+                ),
+                TopicStep(
+                    stepNumber = 2,
+                    title = "بستن آتل بالای دو مفصل",
+                    description = "آتل را به گونه‌ای ببندید که مفصل بالا و مفصل پایین استخوان شکسته را کاملاً بی‌حرکت کند."
+                ),
+                TopicStep(
+                    stepNumber = 3,
+                    title = "بررسی نبض و رنگ انگشتان",
+                    description = "پس از آتل‌بندی، گرمی، رنگ و نبض انتهای عضو را چک کنید تا جریان خون مسدود نشده باشد."
+                )
+            ),
+            dos = listOf(
+                "بین آتل و پوست از پنبه یا پارچه نرم به عنوان بالشتک استفاده کنید.",
+                "در شکستگی ساعد یا بازو، پس از آتل‌بندی دست را با باند مثلثی از گردن بیاویزید."
+            ),
+            donts = listOf(
+                "هرگز سعی در جا انداختن استخوان شکسته یا صاف کردن زاویه عضو نکنید.",
+                "گره باند آتل را مستقیماً روی محل شکستگی نبندید."
+            ),
+            emergencyTips = listOf(
+                "اگر اندام زیر محل شکستگی سرد، کبود یا بی‌حس شد، فورا بانداژ را کمی شل کرده و با ۱۱۵ تماس بگیرید."
+            ),
+            videoTutorial = null,
+            quiz = Quiz(
+                id = "quiz_fracture",
+                topicId = "fracture_topic",
+                title = "آزمون شکستگی و آتل‌بندی",
+                questions = listOf(
+                    QuizQuestion(
+                        id = 1,
+                        questionText = "قانون طلایی آتل‌بندی شکستگی استخوان‌های بلند چیست؟",
+                        options = listOf(
+                            "فقط روی محل درد بسته شود",
+                            "یک مفصل بالاتر و یک مفصل پایین‌تر از محل شکستگی بی‌حرکت شود",
+                            "ابتدا استخوان را با فشار جا بیندازید",
+                            "باند را با حداکثر سفتی گره بزنید"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "تثبیت مفاصل بالا و پایین مانع از حرکت قطعات استخوان شکسته و بریدن بافت‌های داخلی می‌شود."
+                    ),
+                    QuizQuestion(
+                        id = 2,
+                        questionText = "در شکستگی باز (بیرون زدن استخوان از پوست) کدام کار ممنوع است؟",
+                        options = listOf(
+                            "پوشاندن اطراف زخم با گاز استریل تمیز",
+                            "تماس فوری با اورژانس ۱۱۵",
+                            "هل دادن استخوان به داخل پوست",
+                            "بی‌حرکت نگه داشتن اندام"
+                        ),
+                        correctOptionIndex = 2,
+                        explanation = "برگرداندن استخوان به داخل بافت باعث انتقال آلودگی سطحی و عفونت شدید استخوانی می‌شود."
+                    )
+                )
+            )
+        )
+    )
+
+    // Class Resources (Populated exclusively from Room & Instructor uploads - no dummy preview entries)
+    private val _classResources = MutableStateFlow<List<ClassResource>>(emptyList())
+    val classResources: StateFlow<List<ClassResource>> = _classResources.asStateFlow()
+
+    // Instructor Custom Exams (Populated exclusively from Room & Instructor creation - no dummy preview entries)
+    private val _instructorExams = MutableStateFlow<List<InstructorExam>>(emptyList())
+    val instructorExams: StateFlow<List<InstructorExam>> = _instructorExams.asStateFlow()
+
+    // Student Exam Submissions (Populated from actual student submissions)
+    private val _studentSubmissions = MutableStateFlow<List<StudentExamSubmission>>(emptyList())
+    val studentSubmissions: StateFlow<List<StudentExamSubmission>> = _studentSubmissions.asStateFlow()
+
+    init {
+        CoroutineScope(Dispatchers.IO).launch {
+            seedLocalDatabaseIfEmpty()
+            loadPersistedInstructorContent()
+        }
+    }
+
+    val redCrescentCenters = listOf(
+        RedCrescentCenter(
+            id = "c_tehran",
+            province = "تهران",
+            city = "تهران",
+            title = "مرکز کنترل و هماهنگی عملیات (EOC) استان تهران",
+            address = "تهران، خیابان سپهبد قرنی، بالاتر از طالقانی، نبش کوچه سوسن",
+            phone = "021-88997000",
+            is24h = true,
+            latitude = 35.7055,
+            longitude = 51.4166,
+            emergencyType = "ستاد مرکزی فرماندهی و هماهنگی عملیات امداد"
+        ),
+        RedCrescentCenter(
+            id = "c_isfahan",
+            province = "اصفهان",
+            city = "اصفهان",
+            title = "جمعیت هلال احمر استان اصفهان - ستاد عملیات نجات",
+            address = "اصفهان، خیابان میرداماد، جنب بیمارستان شریعتی",
+            phone = "031-36688888",
+            is24h = true,
+            latitude = 32.6546,
+            longitude = 51.6680,
+            emergencyType = "پایگاه امداد و نجات کوهستان و شهری"
+        ),
+        RedCrescentCenter(
+            id = "c_khorasan",
+            province = "خراسان رضوی",
+            city = "مشهد",
+            title = "پایگاه امداد و نجات مرکزی هلال احمر مشهد",
+            address = "مشهد، بلوار سجاد، چهارراه بزرگمهر، نبش یاسمن",
+            phone = "051-37654000",
+            is24h = true,
+            latitude = 36.2972,
+            longitude = 59.6067,
+            emergencyType = "مرکز واکنش سریع امدادی زائرین"
+        ),
+        RedCrescentCenter(
+            id = "c_fars",
+            province = "فارس",
+            city = "شیراز",
+            title = "مرکز عملیات اضطراری هلال احمر شیراز",
+            address = "شیراز، بلوار سیبویه، جنب آرامگاه شاهداعی‌الله",
+            phone = "071-37380000",
+            is24h = true,
+            latitude = 29.5918,
+            longitude = 52.5837,
+            emergencyType = "پایگاه نجات جاده‌ای و هوایی جنوب"
+        ),
+        RedCrescentCenter(
+            id = "c_azarbaijan",
+            province = "آذربایجان شرقی",
+            city = "تبریز",
+            title = "ستاد امداد و نجات هلال احمر آذربایجان شرقی",
+            address = "تبریز، خیابان آزادی، بالاتر از چهارراه لاله",
+            phone = "041-34440000",
+            is24h = true,
+            latitude = 38.0800,
+            longitude = 46.2919,
+            emergencyType = "ستاد واکنش سریع شمال غرب کشور"
+        ),
+        RedCrescentCenter(
+            id = "c_khuzestan",
+            province = "خوزستان",
+            city = "اهواز",
+            title = "مرکز کنترل و هدایت عملیات هلال احمر خوزستان",
+            address = "اهواز، کیانپارس، خیابان پهلوان شرقی",
+            phone = "061-33334000",
+            is24h = true,
+            latitude = 31.3183,
+            longitude = 48.6706,
+            emergencyType = "مرکز نجات در سیلاب و فوریت‌های خوزستان"
+        ),
+        RedCrescentCenter(
+            id = "c_gilan",
+            province = "گیلان",
+            city = "رشت",
+            title = "ستاد واکنش سریع هلال احمر گیلان",
+            address = "رشت، میدان انتظام (میدان گاز)، بلوار شیون فومنی",
+            phone = "013-33420000",
+            is24h = true,
+            latitude = 37.2809,
+            longitude = 49.5924,
+            emergencyType = "پایگاه نجات ساحلی و دریایی دریای خزر"
+        ),
+        RedCrescentCenter(
+            id = "c_alborz",
+            province = "البرز",
+            city = "کرج",
+            title = "پایگاه فرماندهی امداد و نجات استان البرز",
+            address = "کرج، رجایی‌شهر، خیابان مطهری، بعد از پل روحانی",
+            phone = "026-34450000",
+            is24h = true,
+            latitude = 35.8327,
+            longitude = 50.9915,
+            emergencyType = "پایگاه نجات کوهستان البرز و محور چالوس"
+        )
+    )
+
+    private fun loadUserProfile(): UserProfile {
+        val name = prefs.getString("user_name", "") ?: ""
+        val nationalCode = prefs.getString("national_code", "") ?: ""
+        val phoneNumber = prefs.getString("phone_number", "") ?: ""
+        val birthPlace = prefs.getString("birth_place", "تهران") ?: "تهران"
+        val activityProvince = prefs.getString("activity_province", "تهران") ?: "تهران"
+        val roleStr = prefs.getString("user_role", UserRole.STUDENT.name) ?: UserRole.STUDENT.name
+        val role = try { UserRole.valueOf(roleStr) } catch (_: Exception) { UserRole.STUDENT }
+        val licenseId = prefs.getString("instructor_license_id", "") ?: ""
+        val isLoggedIn = prefs.getBoolean("is_logged_in", false)
+
+        val areaStr = prefs.getString("living_area", LivingArea.URBAN.name) ?: LivingArea.URBAN.name
+        val livingArea = try { LivingArea.valueOf(areaStr) } catch (_: Exception) { LivingArea.URBAN }
+        val bloodGroup = prefs.getString("blood_group", "نامشخص") ?: "نامشخص"
+        val emergencyContact = prefs.getString("emergency_contact", "") ?: ""
+        val notes = prefs.getString("special_notes", "") ?: ""
+        val hasCompleted = prefs.getBoolean("has_completed_onboarding", false)
+        val points = prefs.getInt("total_points", 0)
+        val badges = prefs.getStringSet("unlocked_badges", emptySet()) ?: emptySet()
+        val lessons = prefs.getStringSet("completed_lessons", emptySet()) ?: emptySet()
+        val downloaded = prefs.getStringSet("downloaded_topics", setOf("home_kit", "cpr_topic")) ?: emptySet()
+        val pendingSync = prefs.getInt("pending_sync_actions", 0)
+        val isDarkMode = prefs.getBoolean("is_dark_mode", false)
+        val themeMode = if (prefs.contains("theme_mode")) {
+            val rawMode = prefs.getString("theme_mode", ThemeMode.SYSTEM.name) ?: ThemeMode.SYSTEM.name
+            try { ThemeMode.valueOf(rawMode) } catch (_: Exception) { ThemeMode.SYSTEM }
+        } else if (isDarkMode) {
+            ThemeMode.DARK
+        } else {
+            ThemeMode.SYSTEM
+        }
+        val hasPaid = prefs.getBoolean("has_paid_subscription", false)
+        val unlockedExams = prefs.getStringSet("unlocked_exam_ids", emptySet()) ?: emptySet()
+
+        return UserProfile(
+            name = name,
+            nationalCode = nationalCode,
+            phoneNumber = phoneNumber,
+            birthPlace = birthPlace,
+            activityProvince = activityProvince,
+            role = role,
+            instructorLicenseId = licenseId,
+            isLoggedIn = isLoggedIn,
+            livingArea = livingArea,
+            bloodGroup = bloodGroup,
+            emergencyContact = emergencyContact,
+            specialNotes = notes,
+            hasCompletedOnboarding = hasCompleted,
+            totalPoints = points,
+            unlockedBadgeIds = badges,
+            completedLessonIds = lessons,
+            downloadedTopicIds = downloaded,
+            pendingSyncActionsCount = pendingSync,
+            isLastSyncSuccessful = true,
+            isDarkMode = themeMode == ThemeMode.DARK,
+            themeMode = themeMode,
+            hasPaidSubscription = hasPaid,
+            unlockedExamIds = unlockedExams
+        )
+    }
+
+    fun saveUserProfile(profile: UserProfile) {
+        val normalizedProfile = profile.copy(
+            isDarkMode = profile.themeMode == ThemeMode.DARK
+        )
+        prefs.edit().apply {
+            putString("user_name", normalizedProfile.name)
+            putString("national_code", normalizedProfile.nationalCode)
+            putString("phone_number", normalizedProfile.phoneNumber)
+            putString("birth_place", normalizedProfile.birthPlace)
+            putString("activity_province", normalizedProfile.activityProvince)
+            putString("user_role", normalizedProfile.role.name)
+            putString("instructor_license_id", normalizedProfile.instructorLicenseId)
+            putBoolean("is_logged_in", normalizedProfile.isLoggedIn)
+            putString("living_area", normalizedProfile.livingArea.name)
+            putString("blood_group", normalizedProfile.bloodGroup)
+            putString("emergency_contact", normalizedProfile.emergencyContact)
+            putString("special_notes", normalizedProfile.specialNotes)
+            putBoolean("has_completed_onboarding", normalizedProfile.hasCompletedOnboarding)
+            putInt("total_points", normalizedProfile.totalPoints)
+            putStringSet("unlocked_badges", normalizedProfile.unlockedBadgeIds)
+            putStringSet("completed_lessons", normalizedProfile.completedLessonIds)
+            putStringSet("downloaded_topics", normalizedProfile.downloadedTopicIds)
+            putInt("pending_sync_actions", normalizedProfile.pendingSyncActionsCount)
+            putBoolean("is_dark_mode", normalizedProfile.themeMode == ThemeMode.DARK)
+            putString("theme_mode", normalizedProfile.themeMode.name)
+            putBoolean("has_paid_subscription", normalizedProfile.hasPaidSubscription)
+            putStringSet("unlocked_exam_ids", normalizedProfile.unlockedExamIds)
+            apply()
+        }
+        _userProfile.value = normalizedProfile
+    }
+
+    fun normalizeDigits(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            when (ch) {
+                in '۰'..'۹' -> sb.append(('0'.code + (ch.code - '۰'.code)).toChar())
+                in '٠'..'٩' -> sb.append(('0'.code + (ch.code - '٠'.code)).toChar())
+                in '0'..'9' -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    fun isValidIranianNationalCode(code: String): Boolean {
+        val clean = normalizeDigits(code)
+        if (clean.length != 10) return false
+        if (clean.all { it == clean[0] }) return false
+        val checkDigit = clean[9].digitToInt()
+        val sum = (0 until 9).sumOf { i -> clean[i].digitToInt() * (10 - i) }
+        val rem = sum % 11
+        return if (rem < 2) checkDigit == rem else checkDigit == 11 - rem
+    }
+
+    fun isValidIranianMobile(mobile: String): Boolean {
+        val clean = normalizeDigits(mobile)
+        return clean.matches(Regex("^09[0-9]{9}$"))
+    }
+
+    suspend fun checkRegistrationDuplicates(nationalCode: String, mobileNumber: String): RegistrationValidationResult {
+        val cleanNational = normalizeDigits(nationalCode)
+        val cleanMobile = normalizeDigits(mobileNumber)
+
+        if (!isValidIranianNationalCode(cleanNational)) {
+            return RegistrationValidationResult(
+                isValid = false,
+                errorMessage = "کد ملی ۱۰ رقمی وارد شده نامعتبر است (کنترل رقم پایانی صحیح نیست)."
+            )
+        }
+
+        if (!isValidIranianMobile(cleanMobile)) {
+            return RegistrationValidationResult(
+                isValid = false,
+                errorMessage = "شماره موبایل نامعتبر است. شماره باید ۱۱ رقمی و با ۰۹ آغاز شود."
+            )
+        }
+
+        val nationalExists = userAccountDao.isNationalCodeRegistered(cleanNational)
+        if (nationalExists) {
+            return RegistrationValidationResult(
+                isValid = false,
+                errorMessage = "این کد ملی ($cleanNational) قبلاً ثبت شده است. هر کاربر و مربی تنها با یک کد ملی مجاز به ثبت‌نام است."
+            )
+        }
+
+        val mobileExists = userAccountDao.isMobileRegistered(cleanMobile)
+        if (mobileExists) {
+            return RegistrationValidationResult(
+                isValid = false,
+                errorMessage = "این شماره تماس ($cleanMobile) قبلاً ثبت شده است. هر کاربر و مربی تنها با یک شماره تماس مجاز به ثبت‌نام است."
+            )
+        }
+
+        return RegistrationValidationResult(isValid = true, errorMessage = null)
+    }
+
+    // Register User with Mandatory Unique Phone & National Code (One account per nationalCode & mobileNumber)
+    suspend fun registerUser(
+        name: String,
+        nationalCode: String,
+        phoneNumber: String,
+        birthPlace: String,
+        activityProvince: String,
+        role: UserRole,
+        instructorLicenseId: String
+    ): Result<UserProfile> {
+        val validation = checkRegistrationDuplicates(nationalCode, phoneNumber)
+        if (!validation.isValid) {
+            return Result.failure(IllegalArgumentException(validation.errorMessage ?: "اطلاعات ثبت‌نام نامعتبر است."))
+        }
+
+        val cleanNational = normalizeDigits(nationalCode)
+        val cleanMobile = normalizeDigits(phoneNumber)
+
+        // Store into Room Database to enforce strict uniqueness and offline authentication
+        try {
+            userAccountDao.insertUser(
+                RegisteredUserEntity(
+                    nationalCode = cleanNational,
+                    mobileNumber = cleanMobile,
+                    fullName = name.trim(),
+                    birthPlace = birthPlace.trim(),
+                    activityProvince = activityProvince,
+                    role = role.name,
+                    licenseId = instructorLicenseId.trim()
+                )
+            )
+        } catch (e: Exception) {
+            return Result.failure(IllegalArgumentException("کد ملی یا شماره تماس تکراری است. هر کاربر و مربی تنها با یک کد ملی و شماره تماس امکان ثبت‌نام دارد."))
+        }
+
+        // Online sync with www.mt-dev.ir if network is available
+        if (isNetworkAvailable()) {
+            try {
+                MtDevApiClient.apiService.registerUser(
+                    com.example.data.remote.RegisterRequestDto(
+                        nationalCode = cleanNational,
+                        mobileNumber = cleanMobile,
+                        fullName = name.trim(),
+                        birthPlace = birthPlace.trim(),
+                        activityProvince = activityProvince,
+                        role = role.name,
+                        licenseId = instructorLicenseId.trim()
+                    )
+                )
+            } catch (_: Exception) {}
+        }
+
+        val current = _userProfile.value
+        val badges = current.unlockedBadgeIds.toMutableSet()
+        badges.add("first_step")
+
+        val updated = current.copy(
+            name = name.trim(),
+            nationalCode = cleanNational,
+            phoneNumber = cleanMobile,
+            birthPlace = birthPlace.trim(),
+            activityProvince = activityProvince,
+            role = role,
+            instructorLicenseId = instructorLicenseId.trim(),
+            isLoggedIn = true,
+            hasCompletedOnboarding = true,
+            totalPoints = current.totalPoints + 30,
+            unlockedBadgeIds = badges
+        )
+        saveUserProfile(updated)
+        return Result.success(updated)
+    }
+
+    suspend fun loginUser(nationalCode: String, mobileNumber: String, role: UserRole): Result<UserProfile> {
+        val cleanNational = normalizeDigits(nationalCode)
+        val cleanMobile = normalizeDigits(mobileNumber)
+
+        if (cleanNational.isBlank() || cleanMobile.isBlank()) {
+            return Result.failure(IllegalArgumentException("لطفاً کد ملی و شماره موبایل را وارد نمایید."))
+        }
+
+        // 1. Authenticate against Room database
+        val registered = userAccountDao.authenticate(cleanNational, cleanMobile, role.name)
+        if (registered == null) {
+            // 2. Check if user exists on www.mt-dev.ir server
+            if (isNetworkAvailable()) {
+                try {
+                    val resp = MtDevApiClient.apiService.loginUser(
+                        com.example.data.remote.LoginRequestDto(cleanNational, cleanMobile, role.name)
+                    )
+                    if (resp.isSuccessful && resp.body()?.success == true) {
+                        val serverUser = resp.body()?.user
+                        if (serverUser != null) {
+                            userAccountDao.insertUser(
+                                RegisteredUserEntity(
+                                    nationalCode = normalizeDigits(serverUser.nationalCode),
+                                    mobileNumber = normalizeDigits(serverUser.mobileNumber),
+                                    fullName = serverUser.fullName,
+                                    birthPlace = serverUser.birthPlace,
+                                    activityProvince = serverUser.activityProvince,
+                                    role = serverUser.role,
+                                    licenseId = serverUser.licenseId ?: ""
+                                )
+                            )
+                            val current = _userProfile.value
+                            val updated = current.copy(
+                                name = serverUser.fullName,
+                                nationalCode = normalizeDigits(serverUser.nationalCode),
+                                phoneNumber = normalizeDigits(serverUser.mobileNumber),
+                                birthPlace = serverUser.birthPlace,
+                                activityProvince = serverUser.activityProvince,
+                                role = role,
+                                instructorLicenseId = serverUser.licenseId ?: "",
+                                isLoggedIn = true,
+                                hasCompletedOnboarding = true
+                            )
+                            saveUserProfile(updated)
+                            return Result.success(updated)
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
+            return Result.failure(
+                IllegalArgumentException("کاربری با این کدملی و شماره همراه در سامانه ثبت‌نام نشده است. لطفاً ابتدا از منوی ثبت‌نام، حساب کاربری ایجاد فرمایید.")
+            )
+        }
+
+        val current = _userProfile.value
+        val updated = current.copy(
+            name = registered.fullName,
+            nationalCode = registered.nationalCode,
+            phoneNumber = registered.mobileNumber,
+            birthPlace = registered.birthPlace,
+            activityProvince = registered.activityProvince,
+            role = role,
+            instructorLicenseId = registered.licenseId,
+            isLoggedIn = true,
+            hasCompletedOnboarding = true
+        )
+        saveUserProfile(updated)
+        return Result.success(updated)
+    }
+
+    /**
+     * Upgrade the currently logged-in student's single unique identity to Instructor
+     */
+    suspend fun registerCurrentStudentAsInstructor(
+        instructorLicenseId: String,
+        activityProvince: String,
+        birthPlace: String
+    ): Result<UserProfile> {
+        val cleanLicense = instructorLicenseId.trim()
+        if (cleanLicense.length < 4) {
+            return Result.failure(
+                IllegalArgumentException("لطفاً شناسه یا کد مدرسی معتبر هلال احمر (حداقل ۴ کاراکتر) را وارد نمایید.")
+            )
+        }
+        if (activityProvince.isBlank()) {
+            return Result.failure(
+                IllegalArgumentException("لطفاً استان محل فعالیت مربیگری را انتخاب نمایید.")
+            )
+        }
+
+        val current = _userProfile.value
+        val cleanNational = normalizeDigits(current.nationalCode)
+        val cleanMobile = normalizeDigits(current.phoneNumber)
+        val resolvedBirthPlace = birthPlace.trim().ifBlank { current.birthPlace }
+
+        if (!isValidIranianNationalCode(cleanNational) || !isValidIranianMobile(cleanMobile)) {
+            return Result.failure(
+                IllegalArgumentException("اطلاعات کد ملی یا شماره تماس حساب فعلی معتبر نیست.")
+            )
+        }
+
+        // Verify strict 1-to-1 uniqueness of nationalCode and mobileNumber before updating role
+        val existingByMobile = userAccountDao.findByMobile(cleanMobile)
+        if (existingByMobile != null && existingByMobile.nationalCode != cleanNational) {
+            return Result.failure(
+                IllegalArgumentException("این شماره تماس متعلق به کد ملی دیگری است و امکان ثبت مجدد وجود ندارد.")
+            )
+        }
+
+        val existing = userAccountDao.findByNationalCode(cleanNational)
+        if (existing != null && existing.mobileNumber != cleanMobile) {
+            return Result.failure(
+                IllegalArgumentException("این کد ملی با شماره تماس دیگری در سامانه ثبت شده است.")
+            )
+        }
+
+        try {
+            if (existing != null) {
+                userAccountDao.updateRoleAndLicense(
+                    nationalCode = cleanNational,
+                    role = UserRole.INSTRUCTOR.name,
+                    licenseId = cleanLicense,
+                    activityProvince = activityProvince,
+                    birthPlace = resolvedBirthPlace
+                )
+            } else {
+                userAccountDao.insertUser(
+                    RegisteredUserEntity(
+                        nationalCode = cleanNational,
+                        mobileNumber = cleanMobile,
+                        fullName = current.name.ifBlank { "مربی هلال احمر" },
+                        birthPlace = resolvedBirthPlace,
+                        activityProvince = activityProvince,
+                        role = UserRole.INSTRUCTOR.name,
+                        licenseId = cleanLicense
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            return Result.failure(
+                IllegalArgumentException("خطا در ثبت یکتا: کد ملی یا شماره تماس قبلاً استفاده شده است.")
+            )
+        }
+
+        // Sync upgrade with www.mt-dev.ir server if online
+        if (isNetworkAvailable()) {
+            try {
+                MtDevApiClient.apiService.registerUser(
+                    com.example.data.remote.RegisterRequestDto(
+                        nationalCode = cleanNational,
+                        mobileNumber = cleanMobile,
+                        fullName = current.name.ifBlank { "مربی هلال احمر" },
+                        birthPlace = resolvedBirthPlace,
+                        activityProvince = activityProvince,
+                        role = UserRole.INSTRUCTOR.name,
+                        licenseId = cleanLicense
+                    )
+                )
+            } catch (_: Exception) {}
+        }
+
+        val badges = current.unlockedBadgeIds.toMutableSet()
+        badges.add("first_step")
+        val bonusPoints = if (current.role != UserRole.INSTRUCTOR) 50 else 0
+
+        val updated = current.copy(
+            role = UserRole.INSTRUCTOR,
+            instructorLicenseId = cleanLicense,
+            activityProvince = activityProvince,
+            birthPlace = resolvedBirthPlace,
+            totalPoints = current.totalPoints + bonusPoints,
+            unlockedBadgeIds = badges
+        )
+        saveUserProfile(updated)
+        return Result.success(updated)
+    }
+
+    suspend fun seedLocalDatabaseIfEmpty() {
+        try {
+            val downloadedIds = _userProfile.value.downloadedTopicIds
+            val completedIds = _userProfile.value.completedLessonIds
+            if (lessonDao.getLessonCount() < learningTopics.size) {
+                val entities = learningTopics.map { topic ->
+                    val existing = lessonDao.getLessonById(topic.id)
+                    LessonEntity(
+                        id = topic.id,
+                        title = topic.title,
+                        shortDesc = topic.shortDesc,
+                        category = topic.category,
+                        iconName = topic.iconName,
+                        points = topic.points,
+                        overview = topic.overview,
+                        stepsJson = serializeTopicSteps(topic.steps),
+                        dosJson = JSONArray(topic.dos).toString(),
+                        dontsJson = JSONArray(topic.donts).toString(),
+                        emergencyTipsJson = JSONArray(topic.emergencyTips).toString(),
+                        isDownloaded = existing?.isDownloaded ?: downloadedIds.contains(topic.id),
+                        isCompleted = existing?.isCompleted ?: completedIds.contains(topic.id)
+                    )
+                }
+                lessonDao.insertLessons(entities)
+            }
+
+            if (emergencyDao.getScenarioCount() < emergencyTopics.size) {
+                val entities = emergencyTopics.map { em ->
+                    EmergencyScenarioEntity(
+                        id = em.id,
+                        title = em.title,
+                        subtitle = em.subtitle,
+                        category = em.category,
+                        targetGroup = em.targetGroup,
+                        iconName = em.id,
+                        severity = if (em.priority == 1) "CRITICAL" else "HIGH",
+                        priorityAction = em.criticalNotice,
+                        overview = "${em.subtitle} | ${em.criticalNotice}",
+                        stepsJson = JSONArray(em.steps).toString(),
+                        warningNotesJson = JSONArray(listOf(em.redCrescentTip)).toString(),
+                        callNumber = "112",
+                        isAvailableOffline = true
+                    )
+                }
+                emergencyDao.insertScenarios(entities)
+            }
+
+            if (firstAidArticleDao.getArticleCount() < learningTopics.size) {
+                val articleEntities = learningTopics.map { topic ->
+                    val existing = firstAidArticleDao.getArticleById(topic.id)
+                    val fullBody = buildString {
+                        appendLine(topic.overview)
+                        topic.steps.forEach { step ->
+                            appendLine("${step.stepNumber}. ${step.title}: ${step.description}")
+                        }
+                    }.trim()
+                    FirstAidArticleEntity(
+                        id = topic.id,
+                        title = topic.title,
+                        category = topic.category,
+                        summary = topic.shortDesc,
+                        contentBody = fullBody,
+                        keyStepsJson = serializeTopicSteps(topic.steps),
+                        keywords = "${topic.title}, ${topic.category}, ${topic.shortDesc}",
+                        readingMinutes = (topic.steps.size + 1).coerceAtLeast(2),
+                        isOfflineSaved = existing?.isOfflineSaved ?: downloadedIds.contains(topic.id)
+                    )
+                }
+                firstAidArticleDao.upsertArticles(articleEntities)
+            }
+
+            if (emergencyProtocolDao.getProtocolCount() < emergencyTopics.size) {
+                val protocolEntities = emergencyTopics.map { em ->
+                    val existing = emergencyProtocolDao.getProtocolById(em.id)
+                    SavedEmergencyProtocolEntity(
+                        id = em.id,
+                        title = em.title,
+                        category = em.category,
+                        targetGroup = em.targetGroup,
+                        severity = if (em.priority == 1) "CRITICAL" else "HIGH",
+                        criticalAction = em.criticalNotice,
+                        stepsJson = JSONArray(em.steps).toString(),
+                        emergencyTip = em.redCrescentTip,
+                        callNumber = "112",
+                        isSaved = existing?.isSaved ?: (em.priority == 1)
+                    )
+                }
+                emergencyProtocolDao.upsertProtocols(protocolEntities)
+            }
+
+            if (redCrescentCenterDao.getCenterCount() < redCrescentCenters.size) {
+                val centerEntities = redCrescentCenters.mapIndexed { idx, c ->
+                    RedCrescentCenterEntity(
+                        id = c.id,
+                        province = c.province,
+                        city = c.city,
+                        title = c.title,
+                        address = c.address,
+                        phone = c.phone,
+                        is24h = c.is24h,
+                        latitude = c.latitude,
+                        longitude = c.longitude,
+                        emergencyType = c.emergencyType,
+                        createdAt = System.currentTimeMillis() - (idx * 1000L)
+                    )
+                }
+                redCrescentCenterDao.upsertCenters(centerEntities)
+            }
+
+            if (emergencySmsTemplateDao.getTemplateCount() == 0) {
+                emergencySmsTemplateDao.upsertTemplates(defaultEmergencySmsTemplates)
+            } else {
+                defaultEmergencySmsTemplates.forEach { template ->
+                    if (emergencySmsTemplateDao.getTemplateById(template.id) == null) {
+                        emergencySmsTemplateDao.upsertTemplate(template)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    private suspend fun loadPersistedInstructorContent() {
+        try {
+            val storedResources = cachedResourceDao.getAllResourcesOnce().map { entity ->
+                ClassResource(
+                    id = entity.id,
+                    instructorId = entity.instructorId.ifBlank { entity.instructorNationalCode },
+                    instructorName = entity.instructorName.ifBlank { "مربی هلال احمر" },
+                    instructorNationalCode = entity.instructorNationalCode,
+                    province = entity.province,
+                    scope = try { ScopeType.valueOf(entity.scope) } catch (_: Exception) { ScopeType.PROVINCIAL },
+                    title = entity.title,
+                    description = entity.description,
+                    fileType = entity.fileType,
+                    fileName = entity.fileName,
+                    fileSize = entity.fileSize,
+                    uploadDate = entity.uploadDate,
+                    downloadCount = entity.downloadCount,
+                    allowDownload = entity.allowDownload,
+                    localFilePath = entity.localFilePath,
+                    mimeType = entity.mimeType,
+                    remoteUrl = entity.fileRemoteUrl
+                )
+            }
+            _classResources.value = storedResources
+
+            val storedExams = cachedExamDao.getAllExamsOnce().map { entity ->
+                InstructorExam(
+                    id = entity.id,
+                    instructorId = entity.instructorId,
+                    instructorName = entity.instructorName,
+                    instructorProvince = entity.instructorProvince,
+                    scope = try { ScopeType.valueOf(entity.scope) } catch (_: Exception) { ScopeType.PROVINCIAL },
+                    title = entity.title,
+                    description = entity.description,
+                    timeLimitMinutes = entity.timeLimitMinutes,
+                    questions = deserializeQuestions(entity.questionsJson),
+                    isActive = entity.isActive,
+                    isPremium = entity.isPremium,
+                    priceRials = entity.priceRials
+                )
+            }
+            _instructorExams.value = storedExams
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    // Room-backed search Flows filtering saved first-aid lessons & emergency scenarios by title or category
+    fun searchRoomLessons(query: String, category: String, onlySaved: Boolean = false): Flow<List<Topic>> {
+        return lessonDao.searchLessons(query.trim(), category, onlySaved).map { entities ->
+            entities.mapNotNull { entity ->
+                learningTopics.find { it.id == entity.id }
+            }
+        }
+    }
+
+    fun searchRoomEmergencyScenarios(
+        query: String,
+        category: String = "همه",
+        onlySaved: Boolean = false
+    ): Flow<List<EmergencyAction>> {
+        if (onlySaved) {
+            return emergencyProtocolDao.searchProtocols(query.trim(), category, onlySaved = true).map { entities ->
+                entities.map { entity ->
+                    emergencyTopics.find { it.id == entity.id } ?: EmergencyAction(
+                        id = entity.id,
+                        title = entity.title,
+                        subtitle = entity.criticalAction,
+                        targetGroup = entity.targetGroup,
+                        priority = if (entity.severity == "CRITICAL") 1 else 2,
+                        criticalNotice = entity.criticalAction,
+                        steps = parseStringList(entity.stepsJson),
+                        hasCprMetronome = entity.id == "em_unresponsive_abnormal_breathing",
+                        redCrescentTip = entity.emergencyTip,
+                        category = entity.category
+                    )
+                }
+            }
+        }
+        return emergencyDao.searchScenarios(query.trim(), category, onlyOffline = true).map { entities ->
+            entities.map { entity ->
+                emergencyTopics.find { it.id == entity.id } ?: EmergencyAction(
+                    id = entity.id,
+                    title = entity.title,
+                    subtitle = entity.subtitle,
+                    targetGroup = entity.targetGroup,
+                    priority = if (entity.severity == "CRITICAL") 1 else 2,
+                    criticalNotice = entity.priorityAction,
+                    steps = parseStringList(entity.stepsJson),
+                    hasCprMetronome = entity.id == "em_unresponsive_abnormal_breathing",
+                    redCrescentTip = parseStringList(entity.warningNotesJson).firstOrNull().orEmpty(),
+                    category = entity.category
+                )
+            }
+        }
+    }
+
+    fun observeOfflineArticles(): Flow<List<FirstAidArticleEntity>> =
+        firstAidArticleDao.getOfflineSavedArticles()
+
+    fun searchOfflineArticles(
+        query: String,
+        category: String = "همه",
+        onlyOfflineSaved: Boolean = false
+    ): Flow<List<FirstAidArticleEntity>> =
+        firstAidArticleDao.searchArticles(query.trim(), category, onlyOfflineSaved)
+
+    fun observeSavedProtocolIds(): Flow<Set<String>> =
+        emergencyProtocolDao.getSavedProtocols().map { protocols ->
+            protocols.map { it.id }.toSet()
+        }
+
+    suspend fun saveOfflineArticle(article: FirstAidArticleEntity) {
+        firstAidArticleDao.upsertArticle(article)
+    }
+
+    suspend fun saveEmergencyProtocol(protocol: SavedEmergencyProtocolEntity) {
+        emergencyProtocolDao.upsertProtocol(protocol)
+    }
+
+    suspend fun toggleProtocolSaved(protocolId: String): Boolean {
+        val existing = emergencyProtocolDao.getProtocolById(protocolId)
+        return if (existing != null) {
+            val nextSaved = !existing.isSaved
+            emergencyProtocolDao.updateSavedStatus(protocolId, nextSaved)
+            nextSaved
+        } else {
+            val em = emergencyTopics.find { it.id == protocolId } ?: return false
+            emergencyProtocolDao.upsertProtocol(
+                SavedEmergencyProtocolEntity(
+                    id = em.id,
+                    title = em.title,
+                    category = em.category,
+                    targetGroup = em.targetGroup,
+                    severity = if (em.priority == 1) "CRITICAL" else "HIGH",
+                    criticalAction = em.criticalNotice,
+                    stepsJson = JSONArray(em.steps).toString(),
+                    emergencyTip = em.redCrescentTip,
+                    callNumber = "112",
+                    isSaved = true
+                )
+            )
+            true
+        }
+    }
+
+    fun observeOfflineCacheStatus(): Flow<OfflineCacheStatus> {
+        val countsFlow = combine(
+            firstAidArticleDao.observeOfflineSavedCount(),
+            firstAidArticleDao.observeTotalArticleCount(),
+            emergencyProtocolDao.observeSavedProtocolCount(),
+            emergencyProtocolDao.observeTotalProtocolCount()
+        ) { cachedArticles, totalArticles, cachedProtocols, totalProtocols ->
+            intArrayOf(cachedArticles, totalArticles, cachedProtocols, totalProtocols)
+        }
+        return combine(
+            countsFlow,
+            emergencySmsTemplateDao.observeTemplateCount(),
+            redCrescentCenterDao.observeCenterCount(),
+            _lastOfflineCacheTimestamp
+        ) { counts, smsCount, centersCount, lastSynced ->
+            val cachedArticles = counts[0]
+            val totalArticles = counts[1].coerceAtLeast(learningTopics.size)
+            val cachedProtocols = counts[2]
+            val totalProtocols = counts[3].coerceAtLeast(emergencyTopics.size)
+            val estimatedKb = (cachedArticles * 42) + (cachedProtocols * 18) + (smsCount * 4) + (centersCount * 3)
+            OfflineCacheStatus(
+                cachedArticlesCount = cachedArticles,
+                totalArticlesCount = totalArticles,
+                cachedProtocolsCount = cachedProtocols,
+                totalProtocolsCount = totalProtocols,
+                cachedSmsTemplatesCount = smsCount,
+                cachedCentersCount = centersCount,
+                lastSyncedTimestamp = lastSynced,
+                estimatedSizeKb = estimatedKb
+            )
+        }
+    }
+
+    suspend fun downloadAllOfflinePackages(onProgress: suspend (Float) -> Unit = {}): Result<OfflineCacheStatus> {
+        return try {
+            onProgress(0.15f)
+            seedLocalDatabaseIfEmpty()
+
+            onProgress(0.40f)
+            val now = System.currentTimeMillis()
+            val lessonEntities = learningTopics.map { topic ->
+                val existing = lessonDao.getLessonById(topic.id)
+                LessonEntity(
+                    id = topic.id,
+                    title = topic.title,
+                    shortDesc = topic.shortDesc,
+                    category = topic.category,
+                    iconName = topic.iconName,
+                    points = topic.points,
+                    overview = topic.overview,
+                    stepsJson = serializeTopicSteps(topic.steps),
+                    dosJson = JSONArray(topic.dos).toString(),
+                    dontsJson = JSONArray(topic.donts).toString(),
+                    emergencyTipsJson = JSONArray(topic.emergencyTips).toString(),
+                    isDownloaded = true,
+                    isCompleted = existing?.isCompleted ?: _userProfile.value.completedLessonIds.contains(topic.id),
+                    lastUpdated = now
+                )
+            }
+            lessonDao.insertLessons(lessonEntities)
+            lessonDao.updateAllDownloadStatus(true)
+
+            val articleEntities = learningTopics.map { topic ->
+                val fullBody = buildString {
+                    appendLine(topic.overview)
+                    topic.steps.forEach { step ->
+                        appendLine("${step.stepNumber}. ${step.title}: ${step.description}")
+                    }
+                }.trim()
+                FirstAidArticleEntity(
+                    id = topic.id,
+                    title = topic.title,
+                    category = topic.category,
+                    summary = topic.shortDesc,
+                    contentBody = fullBody,
+                    keyStepsJson = serializeTopicSteps(topic.steps),
+                    keywords = "${topic.title}, ${topic.category}, ${topic.shortDesc}",
+                    readingMinutes = (topic.steps.size + 1).coerceAtLeast(2),
+                    isOfflineSaved = true,
+                    updatedAt = now
+                )
+            }
+            firstAidArticleDao.upsertArticles(articleEntities)
+            firstAidArticleDao.updateAllOfflineSaved(true, now)
+
+            onProgress(0.75f)
+            val scenarioEntities = emergencyTopics.map { em ->
+                EmergencyScenarioEntity(
+                    id = em.id,
+                    title = em.title,
+                    subtitle = em.subtitle,
+                    category = em.category,
+                    targetGroup = em.targetGroup,
+                    iconName = em.id,
+                    severity = if (em.priority == 1) "CRITICAL" else "HIGH",
+                    priorityAction = em.criticalNotice,
+                    overview = "${em.subtitle} | ${em.criticalNotice}",
+                    stepsJson = JSONArray(em.steps).toString(),
+                    warningNotesJson = JSONArray(listOf(em.redCrescentTip)).toString(),
+                    callNumber = "112",
+                    isAvailableOffline = true,
+                    lastUpdated = now
+                )
+            }
+            emergencyDao.insertScenarios(scenarioEntities)
+            emergencyDao.updateAllOfflineAvailability(true)
+
+            val protocolEntities = emergencyTopics.map { em ->
+                SavedEmergencyProtocolEntity(
+                    id = em.id,
+                    title = em.title,
+                    category = em.category,
+                    targetGroup = em.targetGroup,
+                    severity = if (em.priority == 1) "CRITICAL" else "HIGH",
+                    criticalAction = em.criticalNotice,
+                    stepsJson = JSONArray(em.steps).toString(),
+                    emergencyTip = em.redCrescentTip,
+                    callNumber = "112",
+                    isSaved = true,
+                    savedAt = now
+                )
+            }
+            emergencyProtocolDao.upsertProtocols(protocolEntities)
+            emergencyProtocolDao.updateAllSavedStatus(true, now)
+
+            onProgress(0.95f)
+            val allTopicIds = learningTopics.map { it.id }.toSet()
+            saveUserProfile(
+                _userProfile.value.copy(
+                    downloadedTopicIds = allTopicIds,
+                    isLastSyncSuccessful = true
+                )
+            )
+            prefs.edit().putLong("offline_cache_last_synced", now).apply()
+            _lastOfflineCacheTimestamp.value = now
+
+            val cachedArticles = firstAidArticleDao.getArticleCount()
+            val cachedProtocols = emergencyProtocolDao.getProtocolCount()
+            val smsCount = emergencySmsTemplateDao.getTemplateCount()
+            val centersCount = redCrescentCenterDao.getCenterCount()
+            onProgress(1.0f)
+
+            Result.success(
+                OfflineCacheStatus(
+                    cachedArticlesCount = cachedArticles,
+                    totalArticlesCount = cachedArticles,
+                    cachedProtocolsCount = cachedProtocols,
+                    totalProtocolsCount = cachedProtocols,
+                    cachedSmsTemplatesCount = smsCount,
+                    cachedCentersCount = centersCount,
+                    isDownloading = false,
+                    downloadProgress = 1.0f,
+                    lastSyncedTimestamp = now,
+                    estimatedSizeKb = (cachedArticles * 42) + (cachedProtocols * 18) + (smsCount * 4) + (centersCount * 3)
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearAllOfflinePackages(): Result<Unit> {
+        return try {
+            val now = System.currentTimeMillis()
+            lessonDao.updateAllDownloadStatus(false)
+            firstAidArticleDao.updateAllOfflineSaved(false, now)
+            emergencyProtocolDao.updateAllSavedStatus(false, now)
+            saveUserProfile(_userProfile.value.copy(downloadedTopicIds = emptySet()))
+            prefs.edit().remove("offline_cache_last_synced").apply()
+            _lastOfflineCacheTimestamp.value = 0L
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun observeAllRedCrescentCenters(): Flow<List<RedCrescentCenter>> =
+        redCrescentCenterDao.getAllCenters().map { entities ->
+            if (entities.isEmpty()) {
+                redCrescentCenters
+            } else {
+                entities.map { entity ->
+                    RedCrescentCenter(
+                        id = entity.id,
+                        province = entity.province,
+                        city = entity.city,
+                        title = entity.title,
+                        address = entity.address,
+                        phone = entity.phone,
+                        is24h = entity.is24h,
+                        latitude = entity.latitude,
+                        longitude = entity.longitude,
+                        emergencyType = entity.emergencyType
+                    )
+                }
+            }
+        }
+
+    suspend fun addRedCrescentCenter(
+        province: String,
+        city: String,
+        title: String,
+        address: String,
+        phone: String,
+        emergencyType: String = "شعبه و پایگاه امداد و نجات هلال احمر",
+        is24h: Boolean = true,
+        latitude: Double? = null,
+        longitude: Double? = null,
+        instructorNationalCode: String = ""
+    ): Result<RedCrescentCenter> {
+        val cleanProvince = province.trim()
+        val cleanCity = city.trim()
+        val cleanTitle = title.trim()
+        val cleanAddress = address.trim()
+        val cleanPhone = phone.trim()
+
+        if (cleanProvince.isBlank() || cleanCity.isBlank() || cleanTitle.isBlank() || cleanAddress.isBlank() || cleanPhone.isBlank()) {
+            return Result.failure(IllegalArgumentException("تمامی فیلدهای استان، شهر، نام شعبه، آدرس و تلفن الزامی هستند."))
+        }
+
+        // Derive fallback coordinates from matching province base if coordinates were not supplied
+        val baseCoord = redCrescentCenters.find { it.province == cleanProvince }
+        val lat = latitude ?: (baseCoord?.latitude ?: 35.6892)
+        val lon = longitude ?: (baseCoord?.longitude ?: 51.3890)
+        val centerId = "c_custom_${System.currentTimeMillis()}"
+
+        val entity = RedCrescentCenterEntity(
+            id = centerId,
+            province = cleanProvince,
+            city = cleanCity,
+            title = cleanTitle,
+            address = cleanAddress,
+            phone = cleanPhone,
+            is24h = is24h,
+            latitude = lat,
+            longitude = lon,
+            emergencyType = emergencyType.ifBlank { "شعبه و پایگاه امداد و نجات هلال احمر" },
+            addedByInstructorCode = instructorNationalCode,
+            createdAt = System.currentTimeMillis()
+        )
+        redCrescentCenterDao.upsertCenter(entity)
+
+        return Result.success(
+            RedCrescentCenter(
+                id = entity.id,
+                province = entity.province,
+                city = entity.city,
+                title = entity.title,
+                address = entity.address,
+                phone = entity.phone,
+                is24h = entity.is24h,
+                latitude = entity.latitude,
+                longitude = entity.longitude,
+                emergencyType = entity.emergencyType
+            )
+        )
+    }
+
+    val defaultEmergencySmsTemplates: List<EmergencySmsTemplateEntity> = listOf(
+        EmergencySmsTemplateEntity(
+            id = "tpl_road_accident",
+            title = "تصادف جاده‌ای و مصدوم محبوس",
+            category = "ترافیکی",
+            severity = "CRITICAL",
+            messageBody = "تصادف شدید خودرو رخ داده و مصدوم در خودرو محبوس یا دچار آسیب جدی شده است. نیاز فوری به تیم نجات جاده‌ای و رهاسازی داریم.",
+            victimStatusHint = "۱ تا ۲ مصدوم",
+            targetNumber = "112",
+            isCustom = false,
+            usageCount = 5
+        ),
+        EmergencySmsTemplateEntity(
+            id = "tpl_cardiac_unconscious",
+            title = "بیهوشی و ایست قلبی تنفسی",
+            category = "پزشکی",
+            severity = "CRITICAL",
+            messageBody = "فرد دچار کاهش هوشیاری ناگهانی و تنفس غیرطبیعی یا ایست قلبی شده است. در حال انجام احیای قلبی (CPR) و نیازمند اعزام فوری تیم امداد و AED هستیم.",
+            victimStatusHint = "۱ مصدوم بدحال",
+            targetNumber = "112",
+            isCustom = false,
+            usageCount = 4
+        ),
+        EmergencySmsTemplateEntity(
+            id = "tpl_severe_bleeding",
+            title = "خونریزی شدید و تروما",
+            category = "پزشکی",
+            severity = "CRITICAL",
+            messageBody = "مصدوم دچار خونریزی شدید یا شکستگی باز ناشی از حادثه شده است. پانسمان فشاری اولیه انجام شده و نیاز فوری به انتقال پزشکی دارد.",
+            victimStatusHint = "۱ مصدوم",
+            targetNumber = "112",
+            isCustom = false,
+            usageCount = 3
+        ),
+        EmergencySmsTemplateEntity(
+            id = "tpl_mountain_lost",
+            title = "گم‌شدن یا مصدومیت در کوهستان",
+            category = "کوهستان",
+            severity = "CRITICAL",
+            messageBody = "در مسیر کوهستانی دچار حادثه/مصدومیت یا گم‌شدگی شده‌ایم و امکان حرکت ایمن وجود ندارد. درخواست اعزام تیم جستجو و نجات کوهستان هلال احمر.",
+            victimStatusHint = "نیاز به تیم کوهستان",
+            targetNumber = "112",
+            isCustom = false,
+            usageCount = 2
+        ),
+        EmergencySmsTemplateEntity(
+            id = "tpl_fire_burn",
+            title = "آتش‌سوزی و سوختگی شدید",
+            category = "حوادث",
+            severity = "CRITICAL",
+            messageBody = "حادثه آتش‌سوزی یا سوختگی شدید رخ داده و احتمال مصدومیت تنفسی یا سوختگی گسترده وجود دارد. نیازمند اعزام فوری امدادگران هستیم.",
+            victimStatusHint = "اورژانسی",
+            targetNumber = "112",
+            isCustom = false,
+            usageCount = 1
+        ),
+        EmergencySmsTemplateEntity(
+            id = "tpl_earthquake_collapse",
+            title = "ریزش آوار / زلزله",
+            category = "حوادث طبیعی",
+            severity = "CRITICAL",
+            messageBody = "بر اثر زلزله یا ریزش آوار، افراد در محل گرفتار شده‌اند. نیاز فوری به تیم آواربرداری، جستجو و نجات و تجهیزات امدادی است.",
+            victimStatusHint = "چند مصدوم احتمالی",
+            targetNumber = "112",
+            isCustom = false,
+            usageCount = 1
+        ),
+        EmergencySmsTemplateEntity(
+            id = "tpl_flood_drowning",
+            title = "سیلاب یا حادثه غرق‌شدگی",
+            category = "حوادث طبیعی",
+            severity = "HIGH",
+            messageBody = "در منطقه دچار گرفتارشدن در سیلاب یا حادثه غرق‌شدگی شده‌ایم. نیازمند اعزام فوری تیم نجات سیلاب هلال احمر.",
+            victimStatusHint = "نیاز به تیم نجات",
+            targetNumber = "112",
+            isCustom = false,
+            usageCount = 0
+        ),
+        EmergencySmsTemplateEntity(
+            id = "tpl_poisoning_choking",
+            title = "خفگی یا مسمومیت حاد (گاز CO)",
+            category = "پزشکی",
+            severity = "HIGH",
+            messageBody = "مصدوم دچار خفگی یا مسمومیت شدید (احتمالاً گازگرفتگی یا مسمومیت حاد) شده و نیازمند اکسیژن‌تراپی و انتقال فوری است.",
+            victimStatusHint = "۱ مصدوم",
+            targetNumber = "112",
+            isCustom = false,
+            usageCount = 0
+        )
+    )
+
+    fun observeEmergencySmsTemplates(
+        query: String = "",
+        category: String = "همه"
+    ): Flow<List<EmergencySmsTemplateEntity>> =
+        emergencySmsTemplateDao.searchTemplates(query.trim(), category)
+
+    suspend fun saveCustomSmsTemplate(
+        title: String,
+        category: String,
+        severity: String,
+        messageBody: String,
+        victimStatusHint: String = "۱ مصدوم",
+        existingId: String? = null
+    ): Result<EmergencySmsTemplateEntity> {
+        val cleanTitle = title.trim()
+        val cleanCategory = category.trim().ifBlank { "سفارشی" }
+        val cleanBody = messageBody.trim()
+        val cleanHint = victimStatusHint.trim().ifBlank { "۱ مصدوم" }
+
+        if (cleanTitle.isBlank() || cleanBody.isBlank()) {
+            return Result.failure(IllegalArgumentException("عنوان و متن پیامک الگو نمی‌تواند خالی باشد."))
+        }
+
+        val existing = existingId?.let { emergencySmsTemplateDao.getTemplateById(it) }
+        val entity = EmergencySmsTemplateEntity(
+            id = existing?.id ?: "tpl_custom_${System.currentTimeMillis()}",
+            title = cleanTitle,
+            category = cleanCategory,
+            severity = if (severity == "HIGH") "HIGH" else "CRITICAL",
+            messageBody = cleanBody,
+            victimStatusHint = cleanHint,
+            targetNumber = existing?.targetNumber ?: "112",
+            isCustom = existing?.isCustom ?: true,
+            usageCount = existing?.usageCount ?: 0,
+            updatedAt = System.currentTimeMillis()
+        )
+        emergencySmsTemplateDao.upsertTemplate(entity)
+        return Result.success(entity)
+    }
+
+    suspend fun deleteSmsTemplate(id: String) {
+        emergencySmsTemplateDao.deleteTemplateById(id)
+    }
+
+    suspend fun incrementSmsTemplateUsage(id: String) {
+        emergencySmsTemplateDao.incrementUsageCount(id)
+    }
+
+    fun buildEmergencySmsBodyFromTemplate(
+        template: EmergencySmsTemplateEntity,
+        latitude: Double,
+        longitude: Double,
+        victimCountLabel: String? = null,
+        extraQuickTags: List<String> = emptyList()
+    ): String {
+        val lat = String.format(java.util.Locale.US, "%.5f", latitude)
+        val lng = String.format(java.util.Locale.US, "%.5f", longitude)
+        val profile = _userProfile.value
+
+        return buildString {
+            appendLine("🚨 گزارش فوری حادثه به ۱۱۲ هلال احمر")
+            appendLine("نوع حادثه: ${template.title} (${template.category})")
+            appendLine("شرح وضعیت: ${template.messageBody}")
+            val statusPart = victimCountLabel?.takeIf { it.isNotBlank() } ?: template.victimStatusHint
+            if (statusPart.isNotBlank()) {
+                appendLine("وضعیت/تعداد مصدوم: $statusPart")
+            }
+            if (extraQuickTags.isNotEmpty()) {
+                appendLine("نکات تکمیلی: ${extraQuickTags.joinToString("، ")}")
+            }
+            appendLine("📍 موقعیت GPS: https://maps.google.com/?q=$lat,$lng")
+            appendLine("(مختصات: عرض $lat ، طول $lng)")
+            append("گزارش‌دهنده: ${profile.name.ifBlank { "امدادجو" }}")
+            if (profile.nationalCode.isNotBlank()) {
+                append(" | کدملی: ${profile.nationalCode}")
+            }
+            if (profile.phoneNumber.isNotBlank()) {
+                append(" | تماس: ${profile.phoneNumber}")
+            }
+            if (profile.bloodGroup.isNotBlank() && profile.bloodGroup != "نامشخص") {
+                append(" | گروه خونی: ${profile.bloodGroup}")
+            }
+        }.trim()
+    }
+
+    suspend fun updateFullUserProfile(
+        name: String,
+        nationalCode: String,
+        phoneNumber: String,
+        birthPlace: String,
+        activityProvince: String,
+        livingArea: LivingArea,
+        bloodGroup: String,
+        emergencyContact: String,
+        specialNotes: String,
+        instructorLicenseId: String
+    ): Result<UserProfile> {
+        val current = _userProfile.value
+        val cleanName = name.trim()
+        val cleanNational = if (nationalCode.isBlank()) "" else normalizeDigits(nationalCode)
+        val cleanMobile = if (phoneNumber.isBlank()) "" else normalizeDigits(phoneNumber)
+        val cleanBirth = birthPlace.trim().ifBlank { current.birthPlace }
+        val cleanProvince = activityProvince.trim().ifBlank { current.activityProvince }
+        val cleanLicense = instructorLicenseId.trim()
+
+        if (cleanNational.isNotBlank() && !isValidIranianNationalCode(cleanNational)) {
+            return Result.failure(IllegalArgumentException("کد ملی وارد شده معتبر نیست (باید ۱۰ رقم معتبر باشد)."))
+        }
+        if (cleanMobile.isNotBlank() && !isValidIranianMobile(cleanMobile)) {
+            return Result.failure(IllegalArgumentException("شماره همراه باید ۱۱ رقم و با ۰۹ شروع شود."))
+        }
+
+        if (cleanNational.isNotBlank() && cleanMobile.isNotBlank()) {
+            val existingByNational = userAccountDao.findByNationalCode(cleanNational)
+            if (existingByNational != null && cleanNational != current.nationalCode) {
+                return Result.failure(IllegalArgumentException("این کد ملی قبلاً توسط کاربر دیگری ثبت شده است."))
+            }
+            val existingByMobile = userAccountDao.findByMobile(cleanMobile)
+            if (existingByMobile != null && existingByMobile.nationalCode != current.nationalCode && existingByMobile.nationalCode != cleanNational) {
+                return Result.failure(IllegalArgumentException("این شماره همراه قبلاً توسط کاربر دیگری ثبت شده است."))
+            }
+            try {
+                userAccountDao.upsertUser(
+                    RegisteredUserEntity(
+                        nationalCode = cleanNational,
+                        mobileNumber = cleanMobile,
+                        fullName = cleanName.ifBlank { current.name },
+                        birthPlace = cleanBirth,
+                        activityProvince = cleanProvince,
+                        role = current.role.name,
+                        licenseId = cleanLicense
+                    )
+                )
+            } catch (_: Exception) {}
+        }
+
+        val updated = current.copy(
+            name = cleanName.ifBlank { current.name },
+            nationalCode = cleanNational,
+            phoneNumber = cleanMobile,
+            birthPlace = cleanBirth,
+            activityProvince = cleanProvince,
+            livingArea = livingArea,
+            bloodGroup = bloodGroup.ifBlank { "نامشخص" },
+            emergencyContact = emergencyContact.trim(),
+            specialNotes = specialNotes.trim(),
+            instructorLicenseId = cleanLicense
+        )
+        saveUserProfile(updated)
+        return Result.success(updated)
+    }
+
+    private fun serializeTopicSteps(steps: List<TopicStep>): String {
+        val arr = JSONArray()
+        steps.forEach { step ->
+            arr.put(JSONObject().apply {
+                put("stepNumber", step.stepNumber)
+                put("title", step.title)
+                put("description", step.description)
+                put("caution", step.caution ?: "")
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun parseStringList(json: String): List<String> {
+        return try {
+            val arr = JSONArray(json)
+            (0 until arr.length()).map { arr.optString(it) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun serializeQuestions(questions: List<QuizQuestion>): String {
+        val arr = JSONArray()
+        questions.forEach { q ->
+            arr.put(JSONObject().apply {
+                put("id", q.id)
+                put("questionText", q.questionText)
+                put("options", JSONArray(q.options))
+                put("correctOptionIndex", q.correctOptionIndex)
+                put("explanation", q.explanation)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun deserializeQuestions(json: String): List<QuizQuestion> {
+        return try {
+            val arr = JSONArray(json)
+            (0 until arr.length()).map { idx ->
+                val obj = arr.getJSONObject(idx)
+                val optsArr = obj.optJSONArray("options") ?: JSONArray()
+                val opts = (0 until optsArr.length()).map { optsArr.optString(it) }
+                QuizQuestion(
+                    id = obj.optInt("id", idx + 1),
+                    questionText = obj.optString("questionText"),
+                    options = opts,
+                    correctOptionIndex = obj.optInt("correctOptionIndex", 0),
+                    explanation = obj.optString("explanation")
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun checkMtDevServerConnection(): ServerConnectionResult {
+        return MtDevApiClient.pingServer()
+    }
+
+    fun logout() {
+        val current = _userProfile.value
+        saveUserProfile(current.copy(isLoggedIn = false))
+    }
+
+    // Filtered Class Resources: Users see their own province + nationwide materials
+    fun getAvailableClassResources(userProvince: String): List<ClassResource> {
+        return _classResources.value.filter {
+            it.scope == ScopeType.NATIONWIDE || it.province == userProvince
+        }
+    }
+
+    // Instructor adds new class material (PDF, PowerPoint, Image, Video, Document) with download permission
+    fun addClassResource(
+        instructorName: String,
+        instructorNationalCode: String,
+        province: String,
+        scope: ScopeType,
+        title: String,
+        description: String,
+        fileType: String,
+        fileName: String,
+        fileSize: String,
+        allowDownload: Boolean = true,
+        localFilePath: String = "",
+        mimeType: String = ""
+    ): ClassResource {
+        val newResource = ClassResource(
+            id = "res_${System.currentTimeMillis()}",
+            instructorId = instructorNationalCode,
+            instructorName = instructorName,
+            instructorNationalCode = instructorNationalCode,
+            province = province,
+            scope = scope,
+            title = title,
+            description = description,
+            fileType = fileType,
+            fileName = fileName,
+            fileSize = fileSize,
+            uploadDate = "۱۴۰۳/۰۸/۰۵",
+            downloadCount = 0,
+            allowDownload = allowDownload,
+            localFilePath = localFilePath,
+            mimeType = mimeType
+        )
+        _classResources.value = listOf(newResource) + _classResources.value
+        CoroutineScope(Dispatchers.IO).launch {
+            persistResourceToRoom(newResource)
+        }
+        return newResource
+    }
+
+    // Instructor edits an existing class material completely
+    fun updateClassResource(
+        resourceId: String,
+        title: String,
+        description: String,
+        scope: ScopeType,
+        allowDownload: Boolean,
+        fileType: String? = null,
+        fileName: String? = null,
+        fileSize: String? = null,
+        localFilePath: String? = null,
+        mimeType: String? = null
+    ) {
+        var updatedItem: ClassResource? = null
+        _classResources.value = _classResources.value.map { existing ->
+            if (existing.id == resourceId) {
+                val replacingFile = !localFilePath.isNullOrBlank() && localFilePath != existing.localFilePath
+                if (replacingFile) {
+                    FileStorageHelper.deleteInternalFile(existing.localFilePath)
+                }
+                val modified = existing.copy(
+                    title = title,
+                    description = description,
+                    scope = scope,
+                    allowDownload = allowDownload,
+                    fileType = fileType ?: existing.fileType,
+                    fileName = fileName ?: existing.fileName,
+                    fileSize = fileSize ?: existing.fileSize,
+                    localFilePath = if (!localFilePath.isNullOrBlank()) localFilePath else existing.localFilePath,
+                    mimeType = mimeType ?: existing.mimeType
+                )
+                updatedItem = modified
+                modified
+            } else existing
+        }
+        updatedItem?.let { res ->
+            CoroutineScope(Dispatchers.IO).launch {
+                persistResourceToRoom(res)
+            }
+        }
+    }
+
+    fun toggleResourceDownloadPermission(resourceId: String): Boolean {
+        var newAllow = true
+        _classResources.value = _classResources.value.map { res ->
+            if (res.id == resourceId) {
+                newAllow = !res.allowDownload
+                res.copy(allowDownload = newAllow)
+            } else res
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            cachedResourceDao.updateDownloadPermission(resourceId, newAllow)
+        }
+        return newAllow
+    }
+
+    fun toggleResourceScope(resourceId: String): ScopeType {
+        var newScope = ScopeType.PROVINCIAL
+        var updatedItem: ClassResource? = null
+        _classResources.value = _classResources.value.map { res ->
+            if (res.id == resourceId) {
+                newScope = if (res.scope == ScopeType.PROVINCIAL) ScopeType.NATIONWIDE else ScopeType.PROVINCIAL
+                val updated = res.copy(scope = newScope)
+                updatedItem = updated
+                updated
+            } else res
+        }
+        updatedItem?.let { res ->
+            CoroutineScope(Dispatchers.IO).launch {
+                persistResourceToRoom(res)
+            }
+        }
+        return newScope
+    }
+
+    fun incrementResourceDownloadCount(resourceId: String) {
+        _classResources.value = _classResources.value.map { res ->
+            if (res.id == resourceId) res.copy(downloadCount = res.downloadCount + 1) else res
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            cachedResourceDao.incrementDownloadCount(resourceId)
+        }
+    }
+
+    private suspend fun persistResourceToRoom(resource: ClassResource) {
+        cachedResourceDao.upsertResource(
+            CachedResourceEntity(
+                id = resource.id,
+                instructorId = resource.instructorId,
+                instructorName = resource.instructorName,
+                instructorNationalCode = resource.instructorNationalCode,
+                province = resource.province,
+                scope = resource.scope.name,
+                title = resource.title,
+                description = resource.description,
+                fileType = resource.fileType,
+                fileName = resource.fileName,
+                fileSize = resource.fileSize,
+                fileRemoteUrl = resource.remoteUrl,
+                localFilePath = resource.localFilePath,
+                mimeType = resource.mimeType,
+                allowDownload = resource.allowDownload,
+                downloadCount = resource.downloadCount,
+                uploadDate = resource.uploadDate,
+                isCachedLocally = resource.localFilePath.isNotBlank()
+            )
+        )
+    }
+
+    // Filtered Instructor Exams: Students take exams for their province or nationwide
+    fun getAvailableInstructorExams(userProvince: String): List<InstructorExam> {
+        return _instructorExams.value.filter {
+            it.scope == ScopeType.NATIONWIDE || it.instructorProvince == userProvince
+        }
+    }
+
+    // Instructor creates new Exam
+    fun createInstructorExam(
+        instructorName: String,
+        instructorProvince: String,
+        scope: ScopeType,
+        title: String,
+        description: String,
+        questions: List<QuizQuestion>
+    ): InstructorExam {
+        val newExam = InstructorExam(
+            id = "exam_${System.currentTimeMillis()}",
+            instructorId = _userProfile.value.nationalCode,
+            instructorName = instructorName,
+            instructorProvince = instructorProvince,
+            scope = scope,
+            title = title,
+            description = description,
+            questions = questions
+        )
+        _instructorExams.value = listOf(newExam) + _instructorExams.value
+        CoroutineScope(Dispatchers.IO).launch {
+            persistExamToRoom(newExam)
+        }
+        return newExam
+    }
+
+    private suspend fun persistExamToRoom(exam: InstructorExam) {
+        cachedExamDao.upsertExam(
+            CachedExamEntity(
+                id = exam.id,
+                instructorId = exam.instructorId,
+                instructorName = exam.instructorName,
+                instructorProvince = exam.instructorProvince,
+                scope = exam.scope.name,
+                title = exam.title,
+                description = exam.description,
+                timeLimitMinutes = exam.timeLimitMinutes,
+                questionsJson = serializeQuestions(exam.questions),
+                isActive = exam.isActive,
+                isPremium = exam.isPremium,
+                priceRials = exam.priceRials
+            )
+        )
+    }
+
+    fun deleteClassResource(resourceId: String) {
+        val target = _classResources.value.find { it.id == resourceId }
+        target?.let { FileStorageHelper.deleteInternalFile(it.localFilePath) }
+        _classResources.value = _classResources.value.filter { it.id != resourceId }
+        CoroutineScope(Dispatchers.IO).launch {
+            cachedResourceDao.deleteResource(resourceId)
+        }
+    }
+
+    fun deleteInstructorExam(examId: String) {
+        _instructorExams.value = _instructorExams.value.filter { it.id != examId }
+        CoroutineScope(Dispatchers.IO).launch {
+            cachedExamDao.deleteExam(examId)
+        }
+    }
+
+    // Instructor can manually toggle/enable/disable exam for students
+    fun toggleExamStatus(examId: String): Boolean {
+        var newStatus = true
+        _instructorExams.value = _instructorExams.value.map { exam ->
+            if (exam.id == examId) {
+                newStatus = !exam.isActive
+                exam.copy(isActive = newStatus)
+            } else exam
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            cachedExamDao.updateExamStatus(examId, newStatus)
+        }
+        return newStatus
+    }
+
+    // Instructor can set exam as premium (requiring online fee / sample bank unlock)
+    fun toggleExamPremium(examId: String): Boolean {
+        var newPremium = false
+        _instructorExams.value = _instructorExams.value.map { exam ->
+            if (exam.id == examId) {
+                newPremium = !exam.isPremium
+                exam.copy(isPremium = newPremium)
+            } else exam
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            cachedExamDao.updateExamPremium(examId, newPremium)
+        }
+        return newPremium
+    }
+
+    // Check if user has unlocked the exam (free or paid)
+    fun isExamUnlocked(examId: String): Boolean {
+        val profile = _userProfile.value
+        val exam = _instructorExams.value.find { it.id == examId } ?: return true
+        if (!exam.isPremium) return true
+        return profile.hasPaidSubscription || profile.unlockedExamIds.contains(examId)
+    }
+
+    // Process Shetab/Zarinpal online payment simulation
+    fun processPayment(
+        examId: String,
+        amountRials: Long,
+        cardMask: String = "۶۰۳۷-۹۹**-****-۱۲۳۴",
+        gatewayProvider: String = "زرین‌پال / شاپرک"
+    ): com.example.model.PaymentReceipt {
+        val current = _userProfile.value
+        val trackingCode = "TRX-${(100000..999999).random()}"
+        val transactionId = "PAY-${System.currentTimeMillis()}"
+        val exam = _instructorExams.value.find { it.id == examId }
+        val title = exam?.title ?: "آزمون ویژه و بانک نمونه سوالات طلایی هلال احمر"
+
+        val receipt = com.example.model.PaymentReceipt(
+            transactionId = transactionId,
+            trackingCode = trackingCode,
+            amountRials = amountRials,
+            title = title,
+            date = "۱۴۰۳/۰۸/۰۵ - ۱۲:۳۰",
+            status = "موفق",
+            cardNumberMasked = cardMask,
+            gatewayProvider = gatewayProvider
+        )
+
+        val updatedUnlocked = current.unlockedExamIds + examId
+        val updatedReceipts = listOf(receipt) + current.paymentReceipts
+
+        saveUserProfile(
+            current.copy(
+                hasPaidSubscription = true,
+                unlockedExamIds = updatedUnlocked,
+                paymentReceipts = updatedReceipts,
+                totalPoints = current.totalPoints + 100 // Bonus points for official exam registration!
+            )
+        )
+        return receipt
+    }
+
+    // Distance calculation using Haversine formula (km)
+    fun calculateDistanceKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val r = 6371.0 // Radius of earth in km
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) *
+                Math.sin(dLon / 2) * Math.sin(dLon / 2)
+        val c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+        return r * c
+    }
+
+    fun getCentersWithDistance(
+        userLat: Double,
+        userLon: Double,
+        centers: List<RedCrescentCenter> = redCrescentCenters
+    ): List<Pair<RedCrescentCenter, Double>> {
+        return centers.map { center ->
+            val dist = calculateDistanceKm(userLat, userLon, center.latitude, center.longitude)
+            center to dist
+        }.sortedBy { it.second }
+    }
+
+    // Instructor grades student exam
+    fun gradeStudentSubmission(submissionId: String, newScore: Int, feedback: String) {
+        _studentSubmissions.value = _studentSubmissions.value.map { sub ->
+            if (sub.id == submissionId) {
+                sub.copy(
+                    scorePercentage = newScore,
+                    instructorFeedback = feedback,
+                    isGraded = true
+                )
+            } else sub
+        }
+    }
+
+    // Student submits exam
+    fun submitExamForGrading(exam: InstructorExam, studentName: String, studentNationalCode: String, studentProvince: String, score: Int) {
+        val submission = StudentExamSubmission(
+            id = "sub_${System.currentTimeMillis()}",
+            examId = exam.id,
+            examTitle = exam.title,
+            studentName = studentName,
+            studentNationalCode = studentNationalCode,
+            studentProvince = studentProvince,
+            scorePercentage = score,
+            isGraded = false,
+            instructorFeedback = "در انتظار بررسی و ثبت نمره مربی",
+            submissionDate = "۱۴۰۳/۰۸/۰۵"
+        )
+        _studentSubmissions.value = listOf(submission) + _studentSubmissions.value
+    }
+
+    fun setThemeMode(mode: ThemeMode): ThemeMode {
+        val current = _userProfile.value
+        saveUserProfile(current.copy(themeMode = mode, isDarkMode = mode == ThemeMode.DARK))
+        return mode
+    }
+
+    fun toggleDarkMode(isCurrentlyDark: Boolean = _userProfile.value.themeMode == ThemeMode.DARK): ThemeMode {
+        val targetMode = if (isCurrentlyDark) ThemeMode.LIGHT else ThemeMode.DARK
+        return setThemeMode(targetMode)
+    }
+
+    fun toggleTopicDownload(topicId: String): Boolean {
+        val current = _userProfile.value
+        val downloaded = current.downloadedTopicIds.toMutableSet()
+        val isNowDownloaded = if (downloaded.contains(topicId)) {
+            downloaded.remove(topicId)
+            false
+        } else {
+            downloaded.add(topicId)
+            true
+        }
+        saveUserProfile(current.copy(downloadedTopicIds = downloaded))
+        CoroutineScope(Dispatchers.IO).launch {
+            lessonDao.updateDownloadStatus(topicId, isNowDownloaded)
+            firstAidArticleDao.updateOfflineSaved(topicId, isNowDownloaded)
+        }
+        return isNowDownloaded
+    }
+
+    fun downloadAllTopics() {
+        val current = _userProfile.value
+        val allIds = learningTopics.map { it.id }.toSet()
+        saveUserProfile(current.copy(downloadedTopicIds = allIds))
+        CoroutineScope(Dispatchers.IO).launch {
+            allIds.forEach { id ->
+                lessonDao.updateDownloadStatus(id, true)
+                firstAidArticleDao.updateOfflineSaved(id, true)
+            }
+        }
+    }
+
+    fun syncOfflineProgress(): Int {
+        val current = _userProfile.value
+        val syncedCount = current.pendingSyncActionsCount
+        saveUserProfile(
+            current.copy(
+                pendingSyncActionsCount = 0,
+                isLastSyncSuccessful = true
+            )
+        )
+        return syncedCount
+    }
+
+    fun completeOnboarding(name: String, livingArea: LivingArea, bloodGroup: String, contact: String) {
+        val current = _userProfile.value
+        val updatedBadges = current.unlockedBadgeIds.toMutableSet()
+        var addedPoints = 0
+
+        if (!updatedBadges.contains("first_step")) {
+            updatedBadges.add("first_step")
+            addedPoints += 30
+        }
+
+        val updated = current.copy(
+            name = name,
+            livingArea = livingArea,
+            bloodGroup = bloodGroup.ifBlank { "نامشخص" },
+            emergencyContact = contact,
+            hasCompletedOnboarding = true,
+            totalPoints = current.totalPoints + addedPoints,
+            unlockedBadgeIds = updatedBadges
+        )
+        saveUserProfile(updated)
+    }
+
+    fun skipOnboarding() {
+        val current = _userProfile.value
+        saveUserProfile(current.copy(hasCompletedOnboarding = true))
+    }
+
+    fun markLessonCompleted(topicId: String): Int {
+        val current = _userProfile.value
+        if (current.completedLessonIds.contains(topicId)) {
+            return 0
+        }
+
+        val topic = learningTopics.find { it.id == topicId }
+        val points = topic?.points ?: 50
+        val updatedLessons = current.completedLessonIds + topicId
+        val updatedBadges = current.unlockedBadgeIds.toMutableSet()
+
+        if (!updatedBadges.contains("first_lesson")) {
+            updatedBadges.add("first_lesson")
+        }
+
+        if (updatedLessons.size >= learningTopics.size) {
+            updatedBadges.add("emergency_prepared")
+        }
+
+        var totalPts = current.totalPoints + points
+        if (totalPts >= 400 && !updatedBadges.contains("grand_master")) {
+            updatedBadges.add("grand_master")
+            totalPts += 200
+        }
+
+        val updatedProfile = current.copy(
+            totalPoints = totalPts,
+            completedLessonIds = updatedLessons,
+            unlockedBadgeIds = updatedBadges
+        )
+        saveUserProfile(updatedProfile)
+        CoroutineScope(Dispatchers.IO).launch {
+            lessonDao.updateCompletionStatus(topicId, true)
+        }
+        return points
+    }
+
+    fun submitQuiz(quiz: Quiz, userAnswers: Map<Int, Int>): QuizSubmissionResult {
+        var correctCount = 0
+        quiz.questions.forEach { q ->
+            if (userAnswers[q.id] == q.correctOptionIndex) {
+                correctCount++
+            }
+        }
+
+        val total = quiz.questions.size
+        val scorePercent = if (total > 0) (correctCount * 100) / total else 0
+        val isPassed = scorePercent >= 60
+
+        val current = _userProfile.value
+        val newlyEarnedBadges = mutableListOf<Badge>()
+        val updatedBadges = current.unlockedBadgeIds.toMutableSet()
+        var pointsToAdd = 0
+
+        if (isPassed) {
+            pointsToAdd += 50
+        }
+
+        if (!updatedBadges.contains("first_quiz")) {
+            updatedBadges.add("first_quiz")
+            allBadges.find { it.id == "first_quiz" }?.let { newlyEarnedBadges.add(it) }
+            pointsToAdd += 50
+        }
+
+        if (scorePercent == 100 && !updatedBadges.contains("perfect_score")) {
+            updatedBadges.add("perfect_score")
+            allBadges.find { it.id == "perfect_score" }?.let { newlyEarnedBadges.add(it) }
+            pointsToAdd += 100
+        }
+
+        if (quiz.topicId == "cpr_topic" && isPassed && !updatedBadges.contains("cpr_master")) {
+            updatedBadges.add("cpr_master")
+            allBadges.find { it.id == "cpr_master" }?.let { newlyEarnedBadges.add(it) }
+            pointsToAdd += 80
+        }
+
+        if (quiz.topicId == "choking_topic" && isPassed && !updatedBadges.contains("choking_hero")) {
+            updatedBadges.add("choking_hero")
+            allBadges.find { it.id == "choking_hero" }?.let { newlyEarnedBadges.add(it) }
+            pointsToAdd += 80
+        }
+
+        var newTotalPoints = current.totalPoints + pointsToAdd
+        if (newTotalPoints >= 400 && !updatedBadges.contains("grand_master")) {
+            updatedBadges.add("grand_master")
+            allBadges.find { it.id == "grand_master" }?.let { newlyEarnedBadges.add(it) }
+            newTotalPoints += 200
+        }
+
+        val updatedScores = current.quizScores.toMutableMap()
+        val previousScore = updatedScores[quiz.id] ?: 0
+        if (scorePercent > previousScore) {
+            updatedScores[quiz.id] = scorePercent
+        }
+
+        saveUserProfile(
+            current.copy(
+                totalPoints = newTotalPoints,
+                unlockedBadgeIds = updatedBadges,
+                quizScores = updatedScores
+            )
+        )
+
+        return QuizSubmissionResult(
+            quizId = quiz.id,
+            totalQuestions = total,
+            correctAnswers = correctCount,
+            wrongAnswers = total - correctCount,
+            scorePercentage = scorePercent,
+            pointsEarned = pointsToAdd,
+            isPassed = isPassed,
+            newBadges = newlyEarnedBadges,
+            userSelectedAnswers = userAnswers
+        )
+    }
+
+    fun submitRating(stars: Int, comment: String): Int {
+        val current = _userProfile.value
+        val bonus = 25
+        saveUserProfile(current.copy(totalPoints = current.totalPoints + bonus))
+        return bonus
+    }
+}
