@@ -214,7 +214,7 @@ fun SosConfirmationDialog(
                                 Text(text = "موقعیت GPS مخابره‌شده:", fontSize = 11.sp, color = appColors.textMuted)
                             }
                             Text(
-                                text = "${String.format("%.4f", event.latitude)}° N , ${String.format("%.4f", event.longitude)}° E",
+                                text = "${String.format(java.util.Locale.US, "%.4f", event.latitude)}° N , ${String.format(java.util.Locale.US, "%.4f", event.longitude)}° E",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = appColors.textAccentNavy

@@ -59,6 +59,7 @@ import com.example.ui.navigation.MainSectionDestination
 import com.example.ui.navigation.isDestinationSelected
 import com.example.ui.navigation.navigateToMainSection
 import com.example.ui.splash.SplashScreen
+import com.example.ui.tabs.FirstAidCategoriesScreen
 import com.example.ui.tabs.HelpTab
 import com.example.ui.tabs.LearningTab
 import com.example.ui.tabs.ProfileTab
@@ -1028,6 +1029,144 @@ class NavigationAndRoomRobolectricTest {
         composeTestRule.waitForIdle()
         assertEquals(1, clearTriggered)
         composeTestRule.onNodeWithText("دانلود کل پروتکل‌ها").assertIsDisplayed()
+    }
+
+    @Test
+    fun `firstAidCategoriesScreen filters topics opens step by step guide and advances through steps`() {
+        val repository = FirstAidRepository(context)
+        val topics = repository.learningTopics
+        val burnsTopic = topics.first { it.id == "burns_topic" }
+        var completedTopicIds by mutableStateOf(emptySet<String>())
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MyApplicationTheme(darkTheme = false) {
+                    FirstAidCategoriesScreen(
+                        topics = topics,
+                        completedTopicIds = completedTopicIds,
+                        downloadedTopicIds = emptySet(),
+                        onMarkTopicCompleted = { id -> completedTopicIds = completedTopicIds + id },
+                        onToggleDownload = {},
+                        onStartQuiz = {},
+                        onOpenFullTopicDetail = {}
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("first_aid_categories_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("categories_hero_banner").assertIsDisplayed()
+
+        // Filter to Burns category and verify burns card is shown while fracture card is filtered out
+        composeTestRule.onNodeWithTag("categories_filter_row")
+            .performScrollToNode(hasTestTag("category_chip_burns"))
+        composeTestRule.onNodeWithTag("category_chip_burns").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("category_topic_card_burns_topic").assertExists()
+        composeTestRule.onNodeWithTag("category_topic_card_fracture_topic").assertDoesNotExist()
+
+        // Click Burns topic card to open step-by-step interactive guide
+        composeTestRule.onNodeWithTag("category_topic_card_burns_topic").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("step_by_step_guide_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("active_step_counter").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("گام 1 از ${burnsTopic.steps.size}").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("active_step_title").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithTag("active_step_description").performScrollTo().assertIsDisplayed()
+
+        // Mark step 1 reviewed and advance step by step through final step
+        composeTestRule.onNodeWithTag("toggle_step_checked_btn").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("مرور شد ✓").performScrollTo().assertIsDisplayed()
+
+        for (stepIdx in 1 until burnsTopic.steps.size) {
+            composeTestRule.onNodeWithTag("step_next_btn").performClick()
+            composeTestRule.waitForIdle()
+            composeTestRule.onNodeWithText("گام ${stepIdx + 1} از ${burnsTopic.steps.size}")
+                .performScrollTo()
+                .assertIsDisplayed()
+        }
+
+        // Clicking final action marks topic as completed
+        composeTestRule.onNodeWithTag("step_next_btn").performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(completedTopicIds.contains("burns_topic"))
+
+        // Switch to All-Steps list mode and verify full steps list renders
+        composeTestRule.onNodeWithTag("step_mode_all_btn").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("all_steps_list_view").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `learningTab opens first aid categories mode and displays category cards`() {
+        val repository = FirstAidRepository(context)
+        val allTopics = repository.learningTopics
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MyApplicationTheme(darkTheme = false) {
+                    LearningTab(
+                        topics = allTopics,
+                        allTopics = allTopics,
+                        completedTopicIds = emptySet(),
+                        downloadedTopicIds = emptySet(),
+                        pendingSyncCount = 0,
+                        isSyncing = false,
+                        onTopicSelected = {},
+                        onDownloadAll = {},
+                        onSyncClick = {},
+                        onToggleDownload = {},
+                        userProfile = UserProfile(name = "کاربر آموزشی")
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onAllNodes(hasScrollToNodeAction()).onFirst()
+            .performScrollToNode(hasTestTag("open_first_aid_categories_card"))
+        composeTestRule.onNodeWithTag("open_first_aid_categories_card").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("first_aid_categories_screen").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("category_topic_card_burns_topic").assertExists()
+        composeTestRule.onNodeWithTag("category_topic_card_fracture_topic").assertExists()
+        composeTestRule.onNodeWithTag("category_topic_card_cpr_topic").assertExists()
+        composeTestRule.onNodeWithTag("category_topic_card_poisoning_topic").assertExists()
+        composeTestRule.onNodeWithTag("category_topic_card_heatstroke_topic").assertExists()
+    }
+
+    @Test
+    fun `repository records quick quiz score into userProfile quizScores and awards points`() = runBlocking(Dispatchers.IO) {
+        val repository = FirstAidRepository(context)
+        try {
+            delay(150)
+            repository.database.clearAllTables()
+            val initialPoints = repository.userProfile.value.totalPoints
+
+            val awarded = repository.recordQuickQuizResult(
+                topicTitle = "احیای قلبی (CPR)",
+                correctCount = 3,
+                totalCount = 3
+            )
+            assertEquals(25, awarded)
+            assertEquals(100, repository.userProfile.value.quizScores["quick_cpr"])
+            assertEquals(initialPoints + 25, repository.userProfile.value.totalPoints)
+            assertTrue(repository.userProfile.value.unlockedBadgeIds.contains("first_quiz"))
+
+            val burnsAwarded = repository.recordQuickQuizResult(
+                topicTitle = "سوختگی",
+                correctCount = 1,
+                totalCount = 3
+            )
+            assertEquals(10, burnsAwarded)
+            assertEquals(33, repository.userProfile.value.quizScores["quick_burns"])
+        } finally {
+            repository.database.clearAllTables()
+        }
     }
 
     private fun currentRouteIsLearning(navController: NavHostController): Boolean {

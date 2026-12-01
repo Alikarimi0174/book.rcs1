@@ -6,6 +6,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.util.Log
+import androidx.core.content.edit
 import com.example.model.Badge
 import com.example.model.ClassResource
 import com.example.model.EmergencyAction
@@ -41,10 +43,10 @@ import com.example.data.local.RegisteredUserEntity
 import com.example.data.local.SavedEmergencyProtocolEntity
 import com.example.data.remote.MtDevApiClient
 import com.example.data.remote.ServerConnectionResult
-import com.example.data.remote.IranianBankGatewayManager
 import com.example.util.FileStorageHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +56,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class RegistrationValidationResult(
     val isValid: Boolean,
@@ -61,6 +66,8 @@ data class RegistrationValidationResult(
 )
 
 class FirstAidRepository(private val context: Context) {
+
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences("first_aid_prefs", Context.MODE_PRIVATE)
@@ -165,11 +172,17 @@ class FirstAidRepository(private val context: Context) {
                 }
                 array.put(obj)
             }
-            prefs.edit().putString("emergency_outbox_json", array.toString()).apply()
+            prefs.edit { putString("emergency_outbox_json", array.toString()) }
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w("FirstAidRepository", "Failed to persist emergency outbox items", e)
         }
     }
+
+    private fun currentFormattedDate(): String =
+        SimpleDateFormat("yyyy/MM/dd", Locale.US).format(Date())
+
+    private fun currentFormattedTimestamp(): String =
+        SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.US).format(Date())
 
     val allProvinces = listOf(
         "تهران", "اصفهان", "خراسان رضوی", "فارس", "آذربایجان شرقی", "خوزستان",
@@ -889,6 +902,163 @@ class FirstAidRepository(private val context: Context) {
                     )
                 )
             )
+        ),
+        Topic(
+            id = "poisoning_topic",
+            title = "مسمومیت‌ها و گزش حشرات",
+            shortDesc = "اقدامات فوری در مسمومیت خوراکی، استنشاقی و نیش حشرات و مارگزیدگی.",
+            category = "فوریت‌های مسمومیت",
+            iconName = "poisoning",
+            points = 55,
+            overview = "در مسمومیت‌های خوراکی یا استنشاقی، سرعت تماس با اورژانس ۱۱۵ و پیشگیری از القای استفراغ غیراصولی حیاتی است.",
+            items = listOf(
+                "کارت تماس اورژانس ۱۱۵ و مرکز اطلاع‌رسانی سموم (۱۹۰)",
+                "دستکش محافظ یکبار مصرف",
+                "پک سرد یا کمپرس خنک برای محل نیش",
+                "صابون ملایم و آب تمیز جهت شستشو"
+            ),
+            steps = listOf(
+                TopicStep(
+                    stepNumber = 1,
+                    title = "ایمن‌سازی محیط و دور کردن سم",
+                    description = "در مسمومیت گازی (منوکسید کربن)، بلافاصله پنجره‌ها را باز کرده و مصدوم را به هوای آزاد منتقل کنید. ظرف یا بسته‌بندی ماده مشکوک را نگه دارید."
+                ),
+                TopicStep(
+                    stepNumber = 2,
+                    title = "تماس فوری با اورژانس ۱۱۵",
+                    description = "نوع ماده خورده‌شده، سن، وزن تقریبی و زمان مصرف را به اپراتور اورژانس اعلام کنید.",
+                    caution = "در بلع مواد شوینده اسیدی یا قلیایی (وایتکس، جرم‌گیر) هرگز مصدوم را وادار به استفراغ نکنید."
+                ),
+                TopicStep(
+                    stepNumber = 3,
+                    title = "مراقبت از گزش و واکنش حساسیتی",
+                    description = "در گزش زنبور، نیش را با لبه کارت پلاستیکی بتراشید (با موچین فشار ندهید) و محل را بشویید و کمپرس سرد بگذارید."
+                ),
+                TopicStep(
+                    stepNumber = 4,
+                    title = "پایش تنفس و علائم آنافیلاکسی",
+                    description = "در صورت تنگی نفس، تورم لب و زبان یا بیهوشی، مصدوم را در وضعیت ایمن ریکاوری قرار داده و تا رسیدن امداد تنفس را پایش کنید."
+                )
+            ),
+            dos = listOf(
+                "نمونه بسته‌بندی ماده سمی یا داروی مصرفی را برای پزشکان اورژانس نگه دارید.",
+                "در مارگزیدگی عضو را بی‌حرکت و هم‌سطح قلب نگه دارید."
+            ),
+            donts = listOf(
+                "هرگز به فرد مسموم بدون دستور پزشک شیر یا مایعات فراوان ندهید.",
+                "روی محل مارگزیدگی برش نزنید و سعی نکنید سم را با دهان بمکید."
+            ),
+            emergencyTips = listOf(
+                "در مسمومیت پوستی با سموم شیمیایی، لباس‌های آلوده را درآورده و پوست را حداقل ۱۵ دقیقه با آب فراوان بشویید."
+            ),
+            videoTutorial = null,
+            quiz = Quiz(
+                id = "quiz_poisoning",
+                topicId = "poisoning_topic",
+                title = "آزمون فوریت‌های مسمومیت و گزش",
+                questions = listOf(
+                    QuizQuestion(
+                        id = 1,
+                        questionText = "در صورتی که فردی سهواً ماده شوینده قلیایی یا اسیدی (مانند جرم‌گیر) نوشیده باشد، کدام اقدام صحیح است؟",
+                        options = listOf(
+                            "فوراً او را وادار به استفراغ کنید",
+                            "هرگز او را وادار به استفراغ نکنید و سریع با ۱۱۵ تماس بگیرید",
+                            "به او نوشابه گازدار بدهید",
+                            "یک ساعت صبر کنید"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "استفراغ مجدد مواد خورنده باعث سوختگی دوباره مری و حنجره می‌شود."
+                    ),
+                    QuizQuestion(
+                        id = 2,
+                        questionText = "در مواجهه با مارگزیدگی کدام اقدام کمک اولیه صحیح است؟",
+                        options = listOf(
+                            "مکیدن سم با دهان و تیغ زدن محل",
+                            "آرام نگه داشتن مصدوم، بی‌حرکت کردن عضو و انتقال سریع به مرکز درمانی",
+                            "دویدن مصدوم برای دفع سم",
+                            "بستن بسیار سفت تورنیکه روی ریشه عضو"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "تحرک بالا ضربان قلب و سرعت پخش سم را افزایش می‌دهد؛ عضو باید بی‌حرکت و ثابت بماند."
+                    )
+                )
+            )
+        ),
+        Topic(
+            id = "heatstroke_topic",
+            title = "گرمازدگی و سرمازدگی",
+            shortDesc = "کنترل شوک حرارتی، گرمازدگی شدید و هیپوترمی در طبیعت و بحران‌ها.",
+            category = "حوادث محیطی",
+            iconName = "burns",
+            points = 50,
+            overview = "تغییرات شدید دمای مرکزی بدن (بالای ۴۰ درجه در گرمازدگی یا زیر ۳۵ درجه در سرمازدگی) می‌تواند به سرعت ارگان‌های حیاتی را تهدید کند.",
+            items = listOf(
+                "پتوی نجات حرارتی آلومینیومی",
+                "حوله یا پارچه مرطوب و خنک",
+                "محلول الکترولیت یا آب خنک (برای مصدوم هوشیار)",
+                "دماسنج دیجیتال"
+            ),
+            steps = listOf(
+                TopicStep(
+                    stepNumber = 1,
+                    title = "انتقال به محیط امن و تعدیل دما",
+                    description = "مصدوم گرمازده را به سایه یا محیط خنک و مصدوم سرمازده را به فضای گرم و خشک منتقل کنید."
+                ),
+                TopicStep(
+                    stepNumber = 2,
+                    title = "خنک‌سازی تدریجی یا گرم‌کردن ایمن",
+                    description = "در گرمازدگی، لباس‌های اضافی را شل کرده و با پارچه مرطوب و باد زدن (یا کیسه یخ پیچیده در پارچه زیر بغل و کشاله ران) دما را پایین بیاورید.",
+                    caution = "در سرمازدگی شدید هرگز عضو یخ‌زده را ماساژ ندهید یا مستقیماً نزدیک آتش نگیرید."
+                ),
+                TopicStep(
+                    stepNumber = 3,
+                    title = "مایعات در صورت هوشیاری کامل",
+                    description = "اگر مصدوم کاملاً هوشیار است و تهوع ندارد، جرعه‌های کوچک آب خنک یا محلول ORS (در گرمازدگی) و نوشیدنی گرم بدون کافئین (در سرمازدگی) بدهید."
+                )
+            ),
+            dos = listOf(
+                "در گرمازدگی با تغییر سطح هوشیاری یا تشنج بلافاصله با ۱۱۵ تماس بگیرید.",
+                "لباس‌های خیس مصدوم سرمازده را تعویض و از پتوی حرارتی استفاده کنید."
+            ),
+            donts = listOf(
+                "به مصدوم نیمه‌هوشیار یا بی‌هوش هرگز مایعات نخورانید.",
+                "عضو دچار یخ‌زدگی را با برف یا دست نمالید."
+            ),
+            emergencyTips = listOf(
+                "در عملیات کوهستان، عایق‌بندی زیر بدن مصدوم سرمازده از زمین یخ‌زده به اندازه پوشاندن روی او اهمیت دارد."
+            ),
+            videoTutorial = null,
+            quiz = Quiz(
+                id = "quiz_heatstroke",
+                topicId = "heatstroke_topic",
+                title = "آزمون گرمازدگی و سرمازدگی",
+                questions = listOf(
+                    QuizQuestion(
+                        id = 1,
+                        questionText = "بهترین نقاط بدن برای قرار دادن کمپرس سرد غیرمستقیم در گرمازدگی شدید کدام‌اند؟",
+                        options = listOf(
+                            "فقط کف پاها",
+                            "گردن، زیر بغل و کشاله ران (محل عبور عروق بزرگ)",
+                            "روی چشم‌ها",
+                            "فقط کف دست‌ها"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "عروق اصلی نزدیک سطح پوست در گردن، زیر بغل و کشاله ران بیشترین سرعت خنک‌سازی خون مرکزی را دارند."
+                    ),
+                    QuizQuestion(
+                        id = 2,
+                        questionText = "در مواجهه با انگشتان دچار سرمازدگی شدید کدام کار ممنوع است؟",
+                        options = listOf(
+                            "درآوردن دستکش خیس",
+                            "ماساژ دادن شدید یا قرار دادن مستقیم روی شعله آتش",
+                            "پوشاندن با پانسمان خشک و تمیز",
+                            "انتقال به محیط گرم"
+                        ),
+                        correctOptionIndex = 1,
+                        explanation = "ماساژ دادن بافت یخ‌زده بلورهای یخ درون سلولی را حرکت داده و آسیب بافتی را تشدید می‌کند."
+                    )
+                )
+            )
         )
     )
 
@@ -905,7 +1075,7 @@ class FirstAidRepository(private val context: Context) {
     val studentSubmissions: StateFlow<List<StudentExamSubmission>> = _studentSubmissions.asStateFlow()
 
     init {
-        CoroutineScope(Dispatchers.IO).launch {
+        repoScope.launch {
             seedLocalDatabaseIfEmpty()
             loadPersistedInstructorContent()
         }
@@ -1075,7 +1245,7 @@ class FirstAidRepository(private val context: Context) {
         val normalizedProfile = profile.copy(
             isDarkMode = profile.themeMode == ThemeMode.DARK
         )
-        prefs.edit().apply {
+        prefs.edit {
             putString("user_name", normalizedProfile.name)
             putString("national_code", normalizedProfile.nationalCode)
             putString("phone_number", normalizedProfile.phoneNumber)
@@ -1098,7 +1268,6 @@ class FirstAidRepository(private val context: Context) {
             putString("theme_mode", normalizedProfile.themeMode.name)
             putBoolean("has_paid_subscription", normalizedProfile.hasPaidSubscription)
             putStringSet("unlocked_exam_ids", normalizedProfile.unlockedExamIds)
-            apply()
         }
         _userProfile.value = normalizedProfile
     }
@@ -1820,7 +1989,7 @@ class FirstAidRepository(private val context: Context) {
                     isLastSyncSuccessful = true
                 )
             )
-            prefs.edit().putLong("offline_cache_last_synced", now).apply()
+            prefs.edit { putLong("offline_cache_last_synced", now) }
             _lastOfflineCacheTimestamp.value = now
 
             val cachedArticles = firstAidArticleDao.getArticleCount()
@@ -1855,12 +2024,29 @@ class FirstAidRepository(private val context: Context) {
             firstAidArticleDao.updateAllOfflineSaved(false, now)
             emergencyProtocolDao.updateAllSavedStatus(false, now)
             saveUserProfile(_userProfile.value.copy(downloadedTopicIds = emptySet()))
-            prefs.edit().remove("offline_cache_last_synced").apply()
+            prefs.edit { remove("offline_cache_last_synced") }
             _lastOfflineCacheTimestamp.value = 0L
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    suspend fun deleteAccountAndAllLocalData() {
+        val now = System.currentTimeMillis()
+        try {
+            userAccountDao.deleteAllUsers()
+            lessonDao.updateAllDownloadStatus(false)
+            firstAidArticleDao.updateAllOfflineSaved(false, now)
+            emergencyProtocolDao.updateAllSavedStatus(false, now)
+        } catch (e: Exception) {
+            Log.w("FirstAidRepository", "Error clearing Room tables during account deletion", e)
+        }
+        prefs.edit { clear() }
+        _lastOfflineCacheTimestamp.value = 0L
+        _outboxItems.value = emptyList()
+        _studentSubmissions.value = emptyList()
+        _userProfile.value = UserProfile()
     }
 
     fun observeAllRedCrescentCenters(): Flow<List<RedCrescentCenter>> =
@@ -2287,14 +2473,14 @@ class FirstAidRepository(private val context: Context) {
             fileType = fileType,
             fileName = fileName,
             fileSize = fileSize,
-            uploadDate = "۱۴۰۳/۰۸/۰۵",
+            uploadDate = currentFormattedDate(),
             downloadCount = 0,
             allowDownload = allowDownload,
             localFilePath = localFilePath,
             mimeType = mimeType
         )
         _classResources.value = listOf(newResource) + _classResources.value
-        CoroutineScope(Dispatchers.IO).launch {
+        repoScope.launch {
             persistResourceToRoom(newResource)
         }
         return newResource
@@ -2336,7 +2522,7 @@ class FirstAidRepository(private val context: Context) {
             } else existing
         }
         updatedItem?.let { res ->
-            CoroutineScope(Dispatchers.IO).launch {
+            repoScope.launch {
                 persistResourceToRoom(res)
             }
         }
@@ -2350,7 +2536,7 @@ class FirstAidRepository(private val context: Context) {
                 res.copy(allowDownload = newAllow)
             } else res
         }
-        CoroutineScope(Dispatchers.IO).launch {
+        repoScope.launch {
             cachedResourceDao.updateDownloadPermission(resourceId, newAllow)
         }
         return newAllow
@@ -2368,7 +2554,7 @@ class FirstAidRepository(private val context: Context) {
             } else res
         }
         updatedItem?.let { res ->
-            CoroutineScope(Dispatchers.IO).launch {
+            repoScope.launch {
                 persistResourceToRoom(res)
             }
         }
@@ -2379,7 +2565,7 @@ class FirstAidRepository(private val context: Context) {
         _classResources.value = _classResources.value.map { res ->
             if (res.id == resourceId) res.copy(downloadCount = res.downloadCount + 1) else res
         }
-        CoroutineScope(Dispatchers.IO).launch {
+        repoScope.launch {
             cachedResourceDao.incrementDownloadCount(resourceId)
         }
     }
@@ -2436,7 +2622,7 @@ class FirstAidRepository(private val context: Context) {
             questions = questions
         )
         _instructorExams.value = listOf(newExam) + _instructorExams.value
-        CoroutineScope(Dispatchers.IO).launch {
+        repoScope.launch {
             persistExamToRoom(newExam)
         }
         return newExam
@@ -2465,14 +2651,14 @@ class FirstAidRepository(private val context: Context) {
         val target = _classResources.value.find { it.id == resourceId }
         target?.let { FileStorageHelper.deleteInternalFile(it.localFilePath) }
         _classResources.value = _classResources.value.filter { it.id != resourceId }
-        CoroutineScope(Dispatchers.IO).launch {
+        repoScope.launch {
             cachedResourceDao.deleteResource(resourceId)
         }
     }
 
     fun deleteInstructorExam(examId: String) {
         _instructorExams.value = _instructorExams.value.filter { it.id != examId }
-        CoroutineScope(Dispatchers.IO).launch {
+        repoScope.launch {
             cachedExamDao.deleteExam(examId)
         }
     }
@@ -2486,13 +2672,13 @@ class FirstAidRepository(private val context: Context) {
                 exam.copy(isActive = newStatus)
             } else exam
         }
-        CoroutineScope(Dispatchers.IO).launch {
+        repoScope.launch {
             cachedExamDao.updateExamStatus(examId, newStatus)
         }
         return newStatus
     }
 
-    // Instructor can set exam as premium (requiring online fee / sample bank unlock)
+    // Instructor can set exam as premium (requiring educational access code / scholarship unlock)
     fun toggleExamPremium(examId: String): Boolean {
         var newPremium = false
         _instructorExams.value = _instructorExams.value.map { exam ->
@@ -2501,13 +2687,13 @@ class FirstAidRepository(private val context: Context) {
                 exam.copy(isPremium = newPremium)
             } else exam
         }
-        CoroutineScope(Dispatchers.IO).launch {
+        repoScope.launch {
             cachedExamDao.updateExamPremium(examId, newPremium)
         }
         return newPremium
     }
 
-    // Check if user has unlocked the exam (free or paid)
+    // Check if user has unlocked the exam (free or unlocked)
     fun isExamUnlocked(examId: String): Boolean {
         val profile = _userProfile.value
         val exam = _instructorExams.value.find { it.id == examId } ?: return true
@@ -2515,26 +2701,26 @@ class FirstAidRepository(private val context: Context) {
         return profile.hasPaidSubscription || profile.unlockedExamIds.contains(examId)
     }
 
-    // Process Shetab/Zarinpal online payment simulation
+    // Unlock educational exam without in-app bank card collection (Cafe Bazaar compliant)
     fun processPayment(
         examId: String,
         amountRials: Long,
-        cardMask: String = "۶۰۳۷-۹۹**-****-۱۲۳۴",
-        gatewayProvider: String = "زرین‌پال / شاپرک"
+        cardMask: String = "فعال‌سازی آموزشی بدون دریافت کارت",
+        gatewayProvider: String = "فعال‌سازی درون‌برنامه‌ای کافه‌بازار"
     ): com.example.model.PaymentReceipt {
         val current = _userProfile.value
-        val trackingCode = "TRX-${(100000..999999).random()}"
-        val transactionId = "PAY-${System.currentTimeMillis()}"
+        val trackingCode = "ACT-${(100000..999999).random()}"
+        val transactionId = "ACT-${System.currentTimeMillis()}"
         val exam = _instructorExams.value.find { it.id == examId }
-        val title = exam?.title ?: "آزمون ویژه و بانک نمونه سوالات طلایی هلال احمر"
+        val title = exam?.title ?: "آزمون ویژه و بانک نمونه سوالات کمک‌های اولیه"
 
         val receipt = com.example.model.PaymentReceipt(
             transactionId = transactionId,
             trackingCode = trackingCode,
             amountRials = amountRials,
             title = title,
-            date = "۱۴۰۳/۰۸/۰۵ - ۱۲:۳۰",
-            status = "موفق",
+            date = currentFormattedTimestamp(),
+            status = "فعال‌سازی موفق",
             cardNumberMasked = cardMask,
             gatewayProvider = gatewayProvider
         )
@@ -2547,7 +2733,7 @@ class FirstAidRepository(private val context: Context) {
                 hasPaidSubscription = true,
                 unlockedExamIds = updatedUnlocked,
                 paymentReceipts = updatedReceipts,
-                totalPoints = current.totalPoints + 100 // Bonus points for official exam registration!
+                totalPoints = current.totalPoints + 100
             )
         )
         return receipt
@@ -2601,7 +2787,7 @@ class FirstAidRepository(private val context: Context) {
             scorePercentage = score,
             isGraded = false,
             instructorFeedback = "در انتظار بررسی و ثبت نمره مربی",
-            submissionDate = "۱۴۰۳/۰۸/۰۵"
+            submissionDate = currentFormattedDate()
         )
         _studentSubmissions.value = listOf(submission) + _studentSubmissions.value
     }
@@ -2628,7 +2814,7 @@ class FirstAidRepository(private val context: Context) {
             true
         }
         saveUserProfile(current.copy(downloadedTopicIds = downloaded))
-        CoroutineScope(Dispatchers.IO).launch {
+        repoScope.launch {
             lessonDao.updateDownloadStatus(topicId, isNowDownloaded)
             firstAidArticleDao.updateOfflineSaved(topicId, isNowDownloaded)
         }
@@ -2639,7 +2825,7 @@ class FirstAidRepository(private val context: Context) {
         val current = _userProfile.value
         val allIds = learningTopics.map { it.id }.toSet()
         saveUserProfile(current.copy(downloadedTopicIds = allIds))
-        CoroutineScope(Dispatchers.IO).launch {
+        repoScope.launch {
             allIds.forEach { id ->
                 lessonDao.updateDownloadStatus(id, true)
                 firstAidArticleDao.updateOfflineSaved(id, true)
@@ -2717,7 +2903,7 @@ class FirstAidRepository(private val context: Context) {
             unlockedBadgeIds = updatedBadges
         )
         saveUserProfile(updatedProfile)
-        CoroutineScope(Dispatchers.IO).launch {
+        repoScope.launch {
             lessonDao.updateCompletionStatus(topicId, true)
         }
         return points
@@ -2800,6 +2986,44 @@ class FirstAidRepository(private val context: Context) {
             newBadges = newlyEarnedBadges,
             userSelectedAnswers = userAnswers
         )
+    }
+
+    fun recordQuickQuizResult(topicTitle: String, correctCount: Int, totalCount: Int): Int {
+        val current = _userProfile.value
+        val scorePercent = if (totalCount > 0) (correctCount * 100) / totalCount else 0
+        val quizKey = when {
+            topicTitle.contains("احیا") -> "quick_cpr"
+            topicTitle.contains("خفگی") -> "quick_choking"
+            topicTitle.contains("سوختگی") -> "quick_burns"
+            topicTitle.contains("خونریزی") -> "quick_bleeding"
+            else -> "quick_${topicTitle.hashCode()}"
+        }
+
+        val updatedScores = current.quizScores.toMutableMap()
+        val previousScore = updatedScores[quizKey] ?: -1
+        if (scorePercent >= previousScore) {
+            updatedScores[quizKey] = scorePercent
+        }
+
+        val earnedPoints = when {
+            previousScore < 60 && scorePercent >= 60 -> 25
+            previousScore < 0 -> 10
+            else -> 0
+        }
+
+        val updatedBadges = current.unlockedBadgeIds.toMutableSet()
+        if (!updatedBadges.contains("first_quiz")) {
+            updatedBadges.add("first_quiz")
+        }
+
+        saveUserProfile(
+            current.copy(
+                totalPoints = current.totalPoints + earnedPoints,
+                unlockedBadgeIds = updatedBadges,
+                quizScores = updatedScores
+            )
+        )
+        return earnedPoints
     }
 
     fun submitRating(stars: Int, comment: String): Int {

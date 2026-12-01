@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.example.BuildConfig
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import okhttp3.OkHttpClient
@@ -13,9 +14,6 @@ object MtDevApiClient {
     const val BASE_URL = "https://www.mt-dev.ir/api/"
     const val WEBSITE_URL = "https://www.mt-dev.ir"
 
-    // Gateway repository documentation from https://github.com/ali-zahedi/az-iranian-bank-gateways.git
-    const val GITHUB_GATEWAYS_REPO = "https://github.com/ali-zahedi/az-iranian-bank-gateways.git"
-
     private val moshi: Moshi by lazy {
         Moshi.Builder()
             .addLast(KotlinJsonAdapterFactory())
@@ -24,7 +22,11 @@ object MtDevApiClient {
 
     private val okHttpClient: OkHttpClient by lazy {
         val logging = HttpLoggingInterceptor().apply {
-            level = HttpLoggingInterceptor.Level.BODY
+            level = if (BuildConfig.DEBUG) {
+                HttpLoggingInterceptor.Level.BODY
+            } else {
+                HttpLoggingInterceptor.Level.NONE
+            }
         }
 
         OkHttpClient.Builder()

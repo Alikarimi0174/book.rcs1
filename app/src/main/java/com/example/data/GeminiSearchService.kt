@@ -35,7 +35,7 @@ class GeminiSearchService {
             return@withContext getLocalGroundedAnswer(userQuery)
         }
 
-        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$apiKey"
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
 
         val requestBodyJson = JSONObject().apply {
             // Contents
@@ -43,7 +43,7 @@ class GeminiSearchService {
                 val contentObj = JSONObject().apply {
                     val partsArray = JSONArray().apply {
                         val partObj = JSONObject().apply {
-                            put("text", "به عنوان متخصص راهنمای اورژانس و هلال احمر، به این سوال به زبان فارسی پاسخ دقیق و به‌روز بدهید: $userQuery")
+                            put("text", "به عنوان متخصص راهنمای اورژانس و کمک‌های اولیه، به این سوال به زبان فارسی پاسخ دقیق و به‌روز بدهید: $userQuery")
                         }
                         put(partObj)
                     }
@@ -69,10 +69,11 @@ class GeminiSearchService {
             .build()
 
         try {
-            val response = client.newCall(request).execute()
-            val responseBody = response.body?.string() ?: ""
-            if (!response.isSuccessful) {
-                Log.w("GeminiSearchService", "API call failed with HTTP ${response.code}: $responseBody")
+            val (isSuccessful, code, responseBody) = client.newCall(request).execute().use { response ->
+                Triple(response.isSuccessful, response.code, response.body?.string() ?: "")
+            }
+            if (!isSuccessful) {
+                Log.w("GeminiSearchService", "API call failed with HTTP $code: $responseBody")
                 return@withContext getLocalGroundedAnswer(userQuery)
             }
 

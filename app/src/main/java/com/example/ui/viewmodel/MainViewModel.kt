@@ -6,11 +6,11 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
-import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.FirstAidRepository
@@ -284,7 +284,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.observeEmergencySmsTemplates(query, category)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), repository.defaultEmergencySmsTemplates)
 
-    // Google Search Grounding with Gemini 3.8 Flash
+    // Google Search Grounding with Gemini 2.5 Flash
     private val geminiSearchService = GeminiSearchService()
     private val _searchGroundingResult = MutableStateFlow<SearchGroundingResult?>(null)
     val searchGroundingResult: StateFlow<SearchGroundingResult?> = _searchGroundingResult.asStateFlow()
@@ -335,10 +335,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     repository.updateOutboxStatus(item.id, OutboxStatus.SENT)
                 }
                 _syncMessage.value = "اتصال به شبکه برقرار شد! ${queued.size} پیام اضطراری در صف، به طور خودکار به ۱۱۲ ارسال گردید."
-                val vibrator = getVibrator()
-                try {
-                    vibrator?.vibrate(300)
-                } catch (_: Exception) {}
+                vibrateOneShot(300L)
             }
         }
     }
@@ -807,6 +804,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         startQuiz(current)
     }
 
+    fun recordQuickQuizCompleted(topicTitle: String, correctCount: Int, totalCount: Int) {
+        val earned = repository.recordQuickQuizResult(topicTitle, correctCount, totalCount)
+        val pct = if (totalCount > 0) (correctCount * 100) / totalCount else 0
+        _syncMessage.value = if (earned > 0) {
+            "نتیجه آزمون سریع «$topicTitle» ($pct٪) در کارنامه ثبت شد (+$earned امتیاز)"
+        } else {
+            "نتیجه آزمون سریع «$topicTitle» ($pct٪) در کارنامه به‌روزرسانی شد."
+        }
+    }
+
     // CPR Metronome
     fun toggleCprMetronome() {
         if (_isCprRhythmActive.value) {
@@ -820,18 +827,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isCprRhythmActive.value = true
         _cprCompressionCount.value = 0
 
-        val vibrator = getVibrator()
         metronomeJob = viewModelScope.launch {
             while (_isCprRhythmActive.value) {
                 _cprCompressionCount.value = (_cprCompressionCount.value % 30) + 1
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        vibrator?.vibrate(VibrationEffect.createOneShot(50, VibrationEffect.DEFAULT_AMPLITUDE))
-                    } else {
-                        @Suppress("DEPRECATION")
-                        vibrator?.vibrate(50)
-                    }
-                } catch (_: Exception) {}
+                vibrateOneShot(50L)
                 delay(545)
             }
         }
@@ -841,6 +840,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isCprRhythmActive.value = false
         metronomeJob?.cancel()
         metronomeJob = null
+    }
+
+    private fun vibrateOneShot(durationMs: Long) {
+        val vibrator = getVibrator() ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(durationMs)
+            }
+        } catch (_: Exception) {}
     }
 
     private fun getVibrator(): Vibrator? {
@@ -856,7 +867,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dialEmergency(context: Context, number: String) {
         val intent = Intent(Intent.ACTION_DIAL).apply {
-            data = Uri.parse("tel:$number")
+            data = "tel:$number".toUri()
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
         try {
@@ -1127,9 +1138,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 targetNumber = targetNumber
             )
 
-            // Launch zero-permission SMS Intent to 112 (Red Crescent Emergency Number)
+            // Launch zero-permission SMS Intent to 112 (Emergency Number)
             val smsIntent = Intent(Intent.ACTION_SENDTO).apply {
-                data = Uri.parse("smsto:$targetNumber")
+                data = "smsto:$targetNumber".toUri()
                 putExtra("sms_body", message)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
@@ -1179,7 +1190,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (isOnline) {
             repository.updateOutboxStatus(item.id, OutboxStatus.SENT)
             val smsIntent = Intent(Intent.ACTION_SENDTO).apply {
-                data = Uri.parse("smsto:${item.targetNumber}")
+                data = "smsto:${item.targetNumber}".toUri()
                 putExtra("sms_body", item.messageText)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
@@ -1228,7 +1239,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val exam = _pendingPaymentExam.value ?: return
         viewModelScope.launch {
             _isPaymentProcessing.value = true
-            delay(1500) // realistic gateway handshake simulation
+            delay(350)
             val receipt = repository.processPayment(
                 examId = exam.id,
                 amountRials = if (exam.priceRials > 0) exam.priceRials else 350000L,
@@ -1238,7 +1249,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isPaymentProcessing.value = false
             _latestPaymentReceipt.value = receipt
             _pendingPaymentExam.value = null
-            _syncMessage.value = "تراکنش پرداخت شاپرک موفق! آزمون «${exam.title}» بازگشایی شد."
+            _syncMessage.value = "دسترسی به آزمون «${exam.title}» با موفقیت فعال شد."
+        }
+    }
+
+    fun deleteAccountAndLocalData() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repository.deleteAccountAndAllLocalData()
+            }
+            _selectedTopic.value = null
+            _selectedEmergency.value = null
+            _activeQuiz.value = null
+            _activeInstructorExam.value = null
+            _pendingPaymentExam.value = null
+            _latestPaymentReceipt.value = null
+            _searchGroundingResult.value = null
+            _syncMessage.value = "حساب کاربری و تمامی داده‌های محلی شما با موفقیت پاک‌سازی شد."
         }
     }
 

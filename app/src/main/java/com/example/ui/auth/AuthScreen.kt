@@ -76,6 +76,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.ThemeMode
 import com.example.model.UserRole
+import com.example.ui.components.MedicalDisclaimerDialog
+import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.theme.GoldBadge
 import com.example.ui.theme.NavyDark
 import com.example.ui.theme.RedPrimary
@@ -116,6 +118,8 @@ fun AuthScreen(
 
     var localErrorMessage by remember { mutableStateOf<String?>(null) }
     var showProvinceDropdown by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showDisclaimerDialog by remember { mutableStateOf(false) }
 
     val activeError = externalErrorMessage ?: localErrorMessage
 
@@ -171,13 +175,13 @@ fun AuthScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "سامانه امداد و نجات هلال احمر",
+                                text = "آموزش کمک‌های اولیه و امداد",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
                                 color = appColors.textPrimary
                             )
                             Text(
-                                text = "اتصال برخط به سرور مرکزی www.mt-dev.ir",
+                                text = "ثبت‌نام محلی و همگام‌سازی اختیاری با www.mt-dev.ir",
                                 fontSize = 11.sp,
                                 color = appColors.textMuted
                             )
@@ -257,7 +261,7 @@ fun AuthScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "توجه: هر کاربر و مربی تنها با یک کدملی و یک شماره تماس یکتا امکان ثبت‌نام دارد. ورود به سامانه منوط به ثبت‌نام و بررسی یکتایی اطلاعات در پایگاه داده محلی و سرور www.mt-dev.ir است.",
+                        text = "توجه: هر فراگیر و مربی تنها با یک کدملی و شماره همراه یکتا می‌تواند پروفایل خود را ایجاد کند. اطلاعات پروفایل به‌صورت محلی در دستگاه ذخیره می‌شود و در صورت نیاز به سرویس آنلاین، با سرور www.mt-dev.ir همگام‌سازی می‌گردد.",
                         fontSize = 11.sp,
                         color = appColors.textPrimary,
                         lineHeight = 17.sp
@@ -743,7 +747,7 @@ fun AuthScreen(
                         CircularProgressIndicator(color = WhitePure, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                     } else {
                         Text(
-                            text = "ثبت‌نام رسمی و ورود به سامانه",
+                            text = "تایید قوانین و ورود به برنامه",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = WhitePure
@@ -767,8 +771,47 @@ fun AuthScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(30.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = { showPrivacyDialog = true },
+                    modifier = Modifier.testTag("auth_privacy_policy_link")
+                ) {
+                    Text(
+                        text = "مطالعه حریم خصوصی",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = appColors.infoBlue
+                    )
+                }
+                Text(text = "•", color = appColors.textMuted, fontSize = 12.sp)
+                TextButton(
+                    onClick = { showDisclaimerDialog = true },
+                    modifier = Modifier.testTag("auth_medical_disclaimer_link")
+                ) {
+                    Text(
+                        text = "سلب مسئولیت پزشکی",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = appColors.redText
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    if (showPrivacyDialog) {
+        PrivacyPolicyDialog(onDismiss = { showPrivacyDialog = false })
+    }
+    if (showDisclaimerDialog) {
+        MedicalDisclaimerDialog(onDismiss = { showDisclaimerDialog = false })
     }
 }
 

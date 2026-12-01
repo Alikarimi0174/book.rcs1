@@ -128,6 +128,9 @@ interface UserAccountDao {
 
     @Query("SELECT * FROM registered_users")
     fun getAllRegisteredUsers(): Flow<List<RegisteredUserEntity>>
+
+    @Query("DELETE FROM registered_users")
+    suspend fun deleteAllUsers()
 }
 
 @Dao

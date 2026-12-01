@@ -1,7 +1,7 @@
 package com.example.ui.emergency
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -129,7 +129,7 @@ fun AiSearchGroundingDialog(
                                 color = appColors.textPrimary
                             )
                             Text(
-                                text = "مبتنی بر مدل هوش مصنوعی Gemini 3.8 Flash با استناد به منابع وب",
+                                text = "مبتنی بر مدل هوش مصنوعی Gemini با استناد به منابع وب",
                                 fontSize = 9.sp,
                                 color = appColors.textMuted
                             )
@@ -294,7 +294,7 @@ fun AiSearchGroundingDialog(
                                             .padding(vertical = 4.dp)
                                             .clickable {
                                                 try {
-                                                    val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(source.uri)).apply {
+                                                    val browserIntent = Intent(Intent.ACTION_VIEW, source.uri.toUri()).apply {
                                                         flags = Intent.FLAG_ACTIVITY_NEW_TASK
                                                     }
                                                     context.startActivity(browserIntent)

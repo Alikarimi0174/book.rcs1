@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Sync
@@ -29,8 +30,10 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -307,6 +310,59 @@ fun BadgeItem(
                 fontSize = 10.sp,
                 color = if (isUnlocked) GoldBadge else appColors.textMuted,
                 fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+fun appOutlinedTextFieldColors(): TextFieldColors {
+    val appColors = MaterialTheme.appColors
+    return OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = RedPrimary,
+        focusedLabelColor = RedPrimary,
+        unfocusedLabelColor = appColors.textMuted,
+        unfocusedBorderColor = appColors.borderStrong,
+        focusedTextColor = appColors.textPrimary,
+        unfocusedTextColor = appColors.textPrimary,
+        focusedContainerColor = appColors.cardSurface,
+        unfocusedContainerColor = appColors.cardSurface,
+        focusedPlaceholderColor = appColors.textMuted,
+        unfocusedPlaceholderColor = appColors.textMuted
+    )
+}
+
+@Composable
+fun MedicalDisclaimerNoticeCard(
+    modifier: Modifier = Modifier
+) {
+    val appColors = MaterialTheme.appColors
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("medical_disclaimer_banner"),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = appColors.infoSoftContainer),
+        border = BorderStroke(1.dp, appColors.borderSubtle)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                imageVector = Icons.Default.Info,
+                contentDescription = "اطلاعیه آموزشی و پزشکی",
+                tint = appColors.infoBlue,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "یادآوری مهم: محتوای این برنامه جنبه آموزشی کمک‌های اولیه داشته و جایگزین تشخیص پزشک یا تماس با اورژانس ۱۱۵ و ۱۱۲ نیست.",
+                fontSize = 11.sp,
+                color = appColors.textSecondary,
+                lineHeight = 17.sp
             )
         }
     }

@@ -61,9 +61,9 @@ data class PaymentReceipt(
     val amountRials: Long,
     val title: String,
     val date: String,
-    val status: String = "موفق",
-    val cardNumberMasked: String = "۶۰۳۷-۹۹**-****-۱۲۳۴",
-    val gatewayProvider: String = "زرین‌پال / شاپرک"
+    val status: String = "فعال‌سازی موفق",
+    val cardNumberMasked: String = "فعال‌سازی آموزشی بدون دریافت کارت",
+    val gatewayProvider: String = "فعال‌سازی درون‌برنامه‌ای کافه‌بازار"
 )
 
 data class Badge(

@@ -1653,7 +1653,7 @@ private fun InstructorManagedExamCard(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (exam.isPremium) "آزمون ویژه (نیازمند خرید اینترنتی شاپرک)" else "آزمون رایگان",
+                                text = if (exam.isPremium) "آزمون ویژه (نیازمند کد فعال‌سازی / دسترسی کلاسی)" else "آزمون رایگان",
                                 fontSize = 11.sp,
                                 color = if (exam.isPremium) appColors.textPrimary else appColors.textMuted,
                                 fontWeight = if (exam.isPremium) FontWeight.Bold else FontWeight.Normal
@@ -1665,7 +1665,7 @@ private fun InstructorManagedExamCard(
                             onClick = onTogglePremium,
                             label = {
                                 Text(
-                                    text = if (exam.isPremium) "ویژه / پولی" else "رایگان",
+                                    text = if (exam.isPremium) "ویژه / کد کلاسی" else "رایگان",
                                     fontSize = 10.sp
                                 )
                             },
@@ -2336,7 +2336,7 @@ fun InstructorUploadOrEditResourceDialog(
                         }
                         val resolvedFileName = fileName.ifBlank { "${title.trim().replace(" ", "_")}.$ext" }
                         val resolvedSize = fileSize.ifBlank { FileStorageHelper.formatFileSize(description.toByteArray().size.toLong()) }
-                        if (isEditMode && existingResource != null) {
+                        if (existingResource != null) {
                             onConfirmEdit(
                                 existingResource.id,
                                 title.trim(),

@@ -1,8 +1,11 @@
 package com.example
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
-import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toDrawable
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -73,8 +76,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.model.UserRole
 import com.example.ui.auth.AuthScreen
+import com.example.ui.components.AboutAppDialog
+import com.example.ui.components.LocationRationaleDialog
+import com.example.ui.components.MedicalDisclaimerDialog
 import com.example.ui.components.PaymentGatewayDialog
 import com.example.ui.components.PaymentReceiptDialog
+import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.components.RegisterAsInstructorDialog
 import com.example.ui.components.ServerConnectionGuideDialog
 import com.example.ui.components.VideoTutorialDialog
@@ -89,6 +96,7 @@ import com.example.ui.onboarding.OnboardingScreen
 import com.example.ui.quiz.QuizScreen
 import com.example.ui.splash.SplashScreen
 import com.example.ui.tabs.EmergencyDetailScreen
+import com.example.ui.tabs.FirstAidCategoriesScreen
 import com.example.ui.tabs.HelpTab
 import com.example.ui.tabs.LearningTab
 import com.example.ui.tabs.ProfileTab
@@ -128,7 +136,7 @@ class MainActivity : ComponentActivity() {
                         ) { isDarkTheme }
                     )
                     window.setBackgroundDrawable(
-                        ColorDrawable(if (isDarkTheme) 0xFF0B1220.toInt() else 0xFFF8FAFC.toInt())
+                        (if (isDarkTheme) 0xFF0B1220.toInt() else 0xFFF8FAFC.toInt()).toDrawable()
                     )
                     onDispose {}
                 }
@@ -213,7 +221,7 @@ fun MainApp(
     var showServerGuideDialog by remember { mutableStateOf(false) }
     var showInstructorRegDialog by remember { mutableStateOf(false) }
 
-    // Google Search Grounding with Gemini 3.8 Flash
+    // Google Search Grounding with Gemini 2.5 Flash
     val searchGroundingResult by viewModel.searchGroundingResult.collectAsStateWithLifecycle()
     val isSearchingGrounding by viewModel.isSearchingGrounding.collectAsStateWithLifecycle()
     var showAiSearchDialog by remember { mutableStateOf(false) }
@@ -226,24 +234,38 @@ fun MainApp(
     val smsTemplateCategoryFilter by viewModel.smsTemplateCategoryFilter.collectAsStateWithLifecycle()
     var showSmsTemplatesDialog by remember { mutableStateOf(false) }
 
-    // Location Permission Launcher
+    // Cafe Bazaar compliance dialogs (on-demand GPS disclosure, privacy, disclaimer, about)
+    var showLocationRationaleDialog by remember { mutableStateOf(false) }
+    var pendingLocationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
+    var showMedicalDisclaimerDialog by remember { mutableStateOf(false) }
+    var showAboutAppDialog by remember { mutableStateOf(false) }
+
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        val fineGranted = permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] ?: false
-        val coarseGranted = permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] ?: false
+        val fineGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] ?: false
+        val coarseGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] ?: false
         if (fineGranted || coarseGranted) {
             viewModel.requestGpsLocation(context)
         }
+        pendingLocationAction?.invoke()
+        pendingLocationAction = null
     }
 
-    LaunchedEffect(Unit) {
-        locationPermissionLauncher.launch(
-            arrayOf(
-                android.Manifest.permission.ACCESS_FINE_LOCATION,
-                android.Manifest.permission.ACCESS_COARSE_LOCATION
-            )
-        )
+    fun requestLocationThenRun(action: () -> Unit) {
+        val hasFine = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasFine || hasCoarse) {
+            action()
+        } else {
+            pendingLocationAction = action
+            showLocationRationaleDialog = true
+        }
     }
 
     // Show sync message toast
@@ -254,7 +276,42 @@ fun MainApp(
         }
     }
 
-    // Server Connection Guide Dialog (accessible from AuthScreen and top-bar)
+    if (showLocationRationaleDialog) {
+        LocationRationaleDialog(
+            onConfirmPermission = {
+                showLocationRationaleDialog = false
+                locationPermissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            },
+            onContinueWithoutGps = {
+                showLocationRationaleDialog = false
+                pendingLocationAction?.invoke()
+                pendingLocationAction = null
+            },
+            onDismiss = {
+                showLocationRationaleDialog = false
+                pendingLocationAction = null
+            }
+        )
+    }
+
+    if (showPrivacyPolicyDialog) {
+        PrivacyPolicyDialog(onDismiss = { showPrivacyPolicyDialog = false })
+    }
+
+    if (showMedicalDisclaimerDialog) {
+        MedicalDisclaimerDialog(onDismiss = { showMedicalDisclaimerDialog = false })
+    }
+
+    if (showAboutAppDialog) {
+        AboutAppDialog(onDismiss = { showAboutAppDialog = false })
+    }
+
+    // Server Connection Guide Dialog (accessible from AuthScreen and Settings)
     if (showServerGuideDialog) {
         ServerConnectionGuideDialog(
             connectionResult = serverConnectionResult,
@@ -347,7 +404,7 @@ fun MainApp(
         )
     }
 
-    // 4. In-App Payment Gateway Dialog Modal (Zarinpal / Shaparak)
+    // 4. Class Exam Access Unlock Dialog
     if (pendingPaymentExam != null) {
         PaymentGatewayDialog(
             exam = pendingPaymentExam!!,
@@ -385,7 +442,7 @@ fun MainApp(
         )
     }
 
-    // 7. AI Search Grounding Dialog (Gemini 3.8 Flash with Google Search)
+    // 7. AI Search Grounding Dialog (Gemini 2.5 Flash with Google Search)
     if (showAiSearchDialog) {
         AiSearchGroundingDialog(
             searchResult = searchGroundingResult,
@@ -409,27 +466,19 @@ fun MainApp(
             onSearchQueryChange = { viewModel.setSmsTemplateSearchQuery(it) },
             onCategorySelected = { viewModel.setSmsTemplateCategoryFilter(it) },
             onSendWithTemplate = { template, victimCount, quickTags ->
-                locationPermissionLauncher.launch(
-                    arrayOf(
-                        android.Manifest.permission.ACCESS_FINE_LOCATION,
-                        android.Manifest.permission.ACCESS_COARSE_LOCATION
+                requestLocationThenRun {
+                    viewModel.sendEmergencySmsWithTemplate(
+                        context = context,
+                        template = template,
+                        victimCountLabel = victimCount,
+                        extraQuickTags = quickTags
                     )
-                )
-                viewModel.sendEmergencySmsWithTemplate(
-                    context = context,
-                    template = template,
-                    victimCountLabel = victimCount,
-                    extraQuickTags = quickTags
-                )
+                }
             },
             onSendGeneralSos = {
-                locationPermissionLauncher.launch(
-                    arrayOf(
-                        android.Manifest.permission.ACCESS_FINE_LOCATION,
-                        android.Manifest.permission.ACCESS_COARSE_LOCATION
-                    )
-                )
-                viewModel.triggerEmergencySos(context)
+                requestLocationThenRun {
+                    viewModel.triggerEmergencySos(context)
+                }
             },
             onSaveCustomTemplate = { title, category, severity, body, hint, existingId, onResult ->
                 viewModel.saveCustomEmergencySmsTemplate(
@@ -538,22 +587,14 @@ fun MainApp(
                     userCoordinates = userCoordinates,
                     isLocating = isLocating,
                     onTriggerSos = {
-                        locationPermissionLauncher.launch(
-                            arrayOf(
-                                android.Manifest.permission.ACCESS_FINE_LOCATION,
-                                android.Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
-                        )
-                        viewModel.triggerEmergencySos(context)
+                        requestLocationThenRun {
+                            viewModel.triggerEmergencySos(context)
+                        }
                     },
                     onRefreshGps = {
-                        locationPermissionLauncher.launch(
-                            arrayOf(
-                                android.Manifest.permission.ACCESS_FINE_LOCATION,
-                                android.Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
-                        )
-                        viewModel.requestGpsLocation(context)
+                        requestLocationThenRun {
+                            viewModel.requestGpsLocation(context)
+                        }
                     },
                     nearestCentersWithDistance = nearestCentersWithDistance,
                     outboxItems = outboxItems,
@@ -568,13 +609,14 @@ fun MainApp(
                     smsTemplates = allEmergencySmsTemplates,
                     onOpenSmsTemplates = { showSmsTemplatesDialog = true },
                     onQuickSendSmsTemplate = { template ->
-                        locationPermissionLauncher.launch(
-                            arrayOf(
-                                android.Manifest.permission.ACCESS_FINE_LOCATION,
-                                android.Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
-                        )
-                        viewModel.sendEmergencySmsWithTemplate(context, template)
+                        requestLocationThenRun {
+                            viewModel.sendEmergencySmsWithTemplate(context, template)
+                        }
+                    },
+                    onOpenCategories = {
+                        navController.navigate(AppNavRoutes.FIRST_AID_CATEGORIES) {
+                            launchSingleTop = true
+                        }
                     }
                 )
             }
@@ -584,22 +626,14 @@ fun MainApp(
                     userCoordinates = userCoordinates,
                     isLocating = isLocating,
                     onTriggerSos = {
-                        locationPermissionLauncher.launch(
-                            arrayOf(
-                                android.Manifest.permission.ACCESS_FINE_LOCATION,
-                                android.Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
-                        )
-                        viewModel.triggerEmergencySos(context)
+                        requestLocationThenRun {
+                            viewModel.triggerEmergencySos(context)
+                        }
                     },
                     onRefreshGps = {
-                        locationPermissionLauncher.launch(
-                            arrayOf(
-                                android.Manifest.permission.ACCESS_FINE_LOCATION,
-                                android.Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
-                        )
-                        viewModel.requestGpsLocation(context)
+                        requestLocationThenRun {
+                            viewModel.requestGpsLocation(context)
+                        }
                     },
                     onDialEmergency = { num -> viewModel.dialEmergency(context, num) },
                     outboxItems = outboxItems,
@@ -609,13 +643,9 @@ fun MainApp(
                     smsTemplates = allEmergencySmsTemplates,
                     onOpenSmsTemplates = { showSmsTemplatesDialog = true },
                     onQuickSendSmsTemplate = { template ->
-                        locationPermissionLauncher.launch(
-                            arrayOf(
-                                android.Manifest.permission.ACCESS_FINE_LOCATION,
-                                android.Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
-                        )
-                        viewModel.sendEmergencySmsWithTemplate(context, template)
+                        requestLocationThenRun {
+                            viewModel.sendEmergencySmsWithTemplate(context, template)
+                        }
                     },
                     isDarkMode = isDarkTheme,
                     onToggleTheme = { viewModel.toggleDarkMode(isDarkTheme) },
@@ -679,7 +709,32 @@ fun MainApp(
                     onDeleteExam = { id -> viewModel.deleteInstructorExam(id) },
                     onWatchVideo = { tutorial ->
                         viewModel.selectVideoTutorial(tutorial)
+                    },
+                    onQuickQuizCompleted = { topicTitle, correctCount, totalCount ->
+                        viewModel.recordQuickQuizCompleted(topicTitle, correctCount, totalCount)
+                    },
+                    allTopics = viewModel.learningTopics,
+                    onMarkTopicCompleted = { topicId ->
+                        viewModel.markTopicFinished(topicId)
+                    },
+                    onStartQuiz = { quiz ->
+                        viewModel.startQuiz(quiz)
                     }
+                )
+            }
+
+            composable(AppNavRoutes.FIRST_AID_CATEGORIES) {
+                FirstAidCategoriesScreen(
+                    topics = viewModel.learningTopics,
+                    completedTopicIds = userProfile.completedLessonIds,
+                    downloadedTopicIds = userProfile.downloadedTopicIds,
+                    onMarkTopicCompleted = { topicId -> viewModel.markTopicFinished(topicId) },
+                    onToggleDownload = { topicId -> viewModel.toggleTopicDownload(topicId) },
+                    onStartQuiz = { quiz -> viewModel.startQuiz(quiz) },
+                    onOpenFullTopicDetail = { topic -> viewModel.selectTopic(topic) },
+                    onWatchVideo = { tutorial -> viewModel.selectVideoTutorial(tutorial) },
+                    onBack = { navController.popBackStack() },
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
@@ -697,6 +752,10 @@ fun MainApp(
                         showInstructorRegDialog = true
                     },
                     onOpenServerGuide = { showServerGuideDialog = true },
+                    onOpenPrivacyPolicy = { showPrivacyPolicyDialog = true },
+                    onOpenMedicalDisclaimer = { showMedicalDisclaimerDialog = true },
+                    onOpenAboutApp = { showAboutAppDialog = true },
+                    onDeleteAccountData = { viewModel.deleteAccountAndLocalData() },
                     onLogout = { viewModel.logout() },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -716,13 +775,9 @@ fun MainApp(
                     isLocating = isLocating,
                     allProvinces = allProvinces,
                     onRefreshGps = {
-                        locationPermissionLauncher.launch(
-                            arrayOf(
-                                android.Manifest.permission.ACCESS_FINE_LOCATION,
-                                android.Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
-                        )
-                        viewModel.requestGpsLocation(context)
+                        requestLocationThenRun {
+                            viewModel.requestGpsLocation(context)
+                        }
                     },
                     onDialNumber = { num -> viewModel.dialEmergency(context, num) },
                     onSubmitRating = { stars, comment -> viewModel.submitRating(stars, comment) },

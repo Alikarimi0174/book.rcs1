@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,16 +18,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,14 +38,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,8 +51,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,7 +64,6 @@ import com.example.ui.theme.RedPrimary
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.WhitePure
 import com.example.ui.theme.appColors
-import kotlinx.coroutines.delay
 
 @Composable
 fun PaymentGatewayDialog(
@@ -82,44 +73,15 @@ fun PaymentGatewayDialog(
     onDismiss: () -> Unit
 ) {
     val appColors = MaterialTheme.appColors
-    var cardNumber by remember { mutableStateOf("6037991823456789") }
-    var cvv2 by remember { mutableStateOf("482") }
-    var expireMonth by remember { mutableStateOf("09") }
-    var expireYear by remember { mutableStateOf("06") }
-    var otpCode by remember { mutableStateOf("") }
-    var selectedGateway by remember { mutableStateOf("زرین‌پال (شاپرک)") }
+    var selectedUnlockMode by remember { mutableStateOf("فعال‌سازی رایگان آموزشی (بورسیه فراگیر)") }
+    var classAccessCode by remember { mutableStateOf("") }
 
-    var otpTimer by remember { mutableIntStateOf(120) }
-    var isOtpRequested by remember { mutableStateOf(false) }
-    var otpSentToast by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(isOtpRequested) {
-        if (isOtpRequested) {
-            otpTimer = 120
-            while (otpTimer > 0) {
-                delay(1000)
-                otpTimer--
-            }
-        }
-    }
-
-    val priceFormatted = remember(exam.priceRials) {
-        val amount = if (exam.priceRials > 0) exam.priceRials else 350000L
-        val formatted = String.format("%,d", amount)
-        "$formatted ریال"
-    }
-
-    val cardBankTitle = remember(cardNumber) {
-        when {
-            cardNumber.startsWith("603799") -> "بانک ملی ایران"
-            cardNumber.startsWith("610433") -> "بانک ملت"
-            cardNumber.startsWith("621986") -> "بانک سامان"
-            cardNumber.startsWith("589210") -> "بانک سپه"
-            cardNumber.startsWith("622106") -> "بانک پارسیان"
-            cardNumber.startsWith("502229") -> "بانک پاسارگاد"
-            else -> "شبکه شتاب بانکی"
-        }
-    }
+    val modes = listOf(
+        "فعال‌سازی رایگان آموزشی (بورسیه فراگیر)",
+        "ثبت کد کلاسی مربی"
+    )
+    val isCodeMode = selectedUnlockMode == modes[1]
+    val canSubmit = !isProcessing && (!isCodeMode || classAccessCode.trim().length >= 4)
 
     Dialog(
         onDismissRequest = { if (!isProcessing) onDismiss() },
@@ -138,7 +100,6 @@ fun PaymentGatewayDialog(
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
             ) {
-                // Header - Shaparak & Zarinpal / Red Crescent Branding
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -157,7 +118,7 @@ fun PaymentGatewayDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "بستن درگاه",
+                                contentDescription = "بستن پنجره",
                                 tint = WhitePure
                             )
                         }
@@ -165,21 +126,21 @@ fun PaymentGatewayDialog(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Default.Security,
+                                    imageVector = Icons.Default.School,
                                     contentDescription = null,
                                     tint = GoldBadge,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "درگاه پرداخت اینترنتی شاپرک",
+                                    text = "فعال‌سازی دسترسی آزمون تخصصی",
                                     color = WhitePure,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 15.sp
                                 )
                             }
                             Text(
-                                text = "سامانه رسمی پرداخت الکترونیک هلال احمر",
+                                text = "دسترسی آموزشی درون‌برنامه‌ای بدون دریافت اطلاعات بانکی",
                                 color = WhitePure.copy(alpha = 0.8f),
                                 fontSize = 11.sp
                             )
@@ -193,7 +154,7 @@ fun PaymentGatewayDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Shield,
+                                imageVector = Icons.Default.LockOpen,
                                 contentDescription = null,
                                 tint = WhitePure,
                                 modifier = Modifier.size(20.dp)
@@ -207,7 +168,6 @@ fun PaymentGatewayDialog(
                         .fillMaxWidth()
                         .padding(16.dp)
                 ) {
-                    // Order Summary Card
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = appColors.cardSurfaceElevated),
@@ -215,23 +175,11 @@ fun PaymentGatewayDialog(
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "پذیرنده: مرکز آموزش‌های تخصصی هلال احمر",
-                                    fontSize = 12.sp,
-                                    color = appColors.textMuted
-                                )
-                                Text(
-                                    text = "ترمینال: ۹۸۲۳۰۴۱",
-                                    fontSize = 11.sp,
-                                    color = appColors.textMuted
-                                )
-                            }
-
+                            Text(
+                                text = "آزمون و بانک نمونه سوالات کمک‌های اولیه",
+                                fontSize = 12.sp,
+                                color = appColors.textMuted
+                            )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = exam.title,
@@ -239,239 +187,115 @@ fun PaymentGatewayDialog(
                                 fontWeight = FontWeight.Bold,
                                 color = appColors.textAccentNavy
                             )
-
                             Spacer(modifier = Modifier.height(10.dp))
                             HorizontalDivider(color = appColors.borderSubtle)
                             Spacer(modifier = Modifier.height(10.dp))
-
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "مبلغ قابل پرداخت:",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    text = "وضعیت دسترسی فراگیر:",
+                                    fontSize = 12.sp,
                                     color = appColors.textSecondary
                                 )
                                 Text(
-                                    text = priceFormatted,
-                                    fontSize = 16.sp,
+                                    text = "رایگان با کد کلاسی یا بورسیه",
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = appColors.redText
+                                    color = appColors.success
                                 )
                             }
                         }
                     }
 
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = appColors.infoSoftContainer),
+                        border = BorderStroke(1.dp, appColors.borderSubtle)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = null,
+                                tint = appColors.infoBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "جهت رعایت شفافیت و امنیت کاربران کافه‌بازار، هیچ اطلاعات کارت بانکی، CVV2 یا رمز پویا در این برنامه دریافت نمی‌شود. دسترسی به آزمون با یکی از روش‌های زیر فعال می‌گردد.",
+                                fontSize = 11.sp,
+                                color = appColors.textPrimary,
+                                lineHeight = 18.sp
+                            )
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // Gateway Selection Chips
                     Text(
-                        text = "انتخاب درگاه پرداخت امن:",
+                        text = "انتخاب روش فعال‌سازی دسترسی:",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = appColors.textPrimary
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf("زرین‌پال (شاپرک)", "سداد ملی", "به‌پرداخت ملت").forEach { gateway ->
-                            val isSelected = selectedGateway == gateway
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        modes.forEach { mode ->
+                            val isSelected = selectedUnlockMode == mode
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = if (isSelected) appColors.redSoftContainer else appColors.cardSurfaceElevated,
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
                                     .border(
                                         width = if (isSelected) 1.5.dp else 1.dp,
                                         color = if (isSelected) RedPrimary else appColors.borderSubtle,
                                         shape = RoundedCornerShape(10.dp)
                                     )
-                                    .clickable { selectedGateway = gateway }
-                                    .padding(vertical = 8.dp)
+                                    .clickable { selectedUnlockMode = mode }
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
                             ) {
                                 Text(
-                                    text = gateway,
-                                    fontSize = 11.sp,
+                                    text = mode,
+                                    fontSize = 12.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) appColors.redOnSoftContainer else appColors.textSecondary,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth()
+                                    color = if (isSelected) appColors.redOnSoftContainer else appColors.textSecondary
                                 )
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    val paymentFieldColors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = RedPrimary,
-                        focusedLabelColor = RedPrimary,
-                        unfocusedLabelColor = appColors.textMuted,
-                        unfocusedBorderColor = appColors.borderStrong,
-                        focusedTextColor = appColors.textPrimary,
-                        unfocusedTextColor = appColors.textPrimary
-                    )
-
-                    // Card Number Field
-                    OutlinedTextField(
-                        value = cardNumber,
-                        onValueChange = { if (it.length <= 16) cardNumber = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("شماره ۱۶ رقمی کارت بانکی") },
-                        leadingIcon = {
-                            Icon(imageVector = Icons.Default.CreditCard, contentDescription = null, tint = RedPrimary)
-                        },
-                        trailingIcon = {
-                            Text(
-                                text = cardBankTitle,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = appColors.textAccentNavy,
-                                modifier = Modifier.padding(end = 8.dp)
-                            )
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("payment_card_input"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = paymentFieldColors,
-                        singleLine = true
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // CVV2 and Expiry Date Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    if (isCodeMode) {
+                        Spacer(modifier = Modifier.height(12.dp))
                         OutlinedTextField(
-                            value = cvv2,
-                            onValueChange = { if (it.length <= 4) cvv2 = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("CVV2") },
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("payment_cvv2_input"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = paymentFieldColors,
-                            singleLine = true
-                        )
-
-                        OutlinedTextField(
-                            value = expireMonth,
-                            onValueChange = { if (it.length <= 2) expireMonth = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("ماه") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(0.8f),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = paymentFieldColors,
-                            singleLine = true
-                        )
-
-                        OutlinedTextField(
-                            value = expireYear,
-                            onValueChange = { if (it.length <= 2) expireYear = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("سال (۱۴۰x)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(0.9f),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = paymentFieldColors,
-                            singleLine = true
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Dynamic OTP (رمز پویا)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = otpCode,
-                            onValueChange = { if (it.length <= 7) otpCode = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("رمز دوم پویا (پیامک شده)") },
+                            value = classAccessCode,
+                            onValueChange = { classAccessCode = it },
+                            label = { Text("کد دسترسی کلاس (حداقل ۴ کاراکتر)") },
+                            placeholder = { Text("مثال: AID-2026") },
                             leadingIcon = {
-                                Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = RedPrimary)
+                                Icon(imageVector = Icons.Default.Key, contentDescription = null, tint = RedPrimary)
                             },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                            modifier = Modifier
-                                .weight(1.3f)
-                                .testTag("payment_otp_input"),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = paymentFieldColors,
-                            singleLine = true
-                        )
-
-                        Button(
-                            onClick = {
-                                isOtpRequested = true
-                                otpCode = (123456..987654).random().toString()
-                                otpSentToast = "رمز پویا به شماره همراه شما پیامک شد: $otpCode"
-                            },
-                            enabled = otpTimer <= 0 || !isOtpRequested,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (otpTimer > 0 && isOtpRequested) appColors.textMuted else NavyPrimary
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(56.dp)
-                                .testTag("request_otp_button")
-                        ) {
-                            if (isOtpRequested && otpTimer > 0) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(imageVector = Icons.Default.Timer, contentDescription = null, tint = WhitePure, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(text = "$otpTimer ثانیه", fontSize = 12.sp, color = WhitePure)
-                                }
-                            } else {
-                                Text(text = "دریافت رمز پویا", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = WhitePure)
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(visible = otpSentToast != null) {
-                        Surface(
-                            color = appColors.successSoftContainer,
-                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = appColors.success,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = otpSentToast ?: "",
-                                    fontSize = 11.sp,
-                                    color = appColors.success,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
+                                .testTag("exam_access_code_input"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = appOutlinedTextFieldColors(),
+                            singleLine = true
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // Security Badges
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -479,28 +303,34 @@ fun PaymentGatewayDialog(
                             .background(appColors.cardSurfaceElevated)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceAround
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(imageVector = Icons.Default.VerifiedUser, contentDescription = null, tint = appColors.success, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(text = "اتصال امن SSL ۲۵۶ بیت", fontSize = 10.sp, color = appColors.textMuted)
-                        }
-                        Text(text = "•", color = appColors.textMuted)
-                        Text(text = "دارای نماد اعتماد الکترونیک", fontSize = 10.sp, color = appColors.textMuted)
+                        Icon(
+                            imageVector = Icons.Default.VerifiedUser,
+                            contentDescription = null,
+                            tint = appColors.success,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "فعال‌سازی امن آموزشی • بدون دریافت اطلاعات مالی",
+                            fontSize = 11.sp,
+                            color = appColors.textMuted
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    // Pay and Cancel Buttons
                     Button(
                         onClick = {
-                            val masked = if (cardNumber.length >= 8) {
-                                "${cardNumber.take(4)}-****-****-${cardNumber.takeLast(4)}"
-                            } else "۶۰۳۷-۹۹**-****-۱۲۳۴"
-                            onConfirmPayment(masked, selectedGateway)
+                            val accessLabel = if (isCodeMode) {
+                                "کد کلاسی: ${classAccessCode.trim()}"
+                            } else {
+                                "بورسیه آموزشی فراگیر"
+                            }
+                            onConfirmPayment(accessLabel, selectedUnlockMode)
                         },
-                        enabled = !isProcessing && cardNumber.length >= 12,
+                        enabled = canSubmit,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
@@ -515,13 +345,18 @@ fun PaymentGatewayDialog(
                                 strokeWidth = 2.5.dp
                             )
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text(text = "در حال ارتباط با سوئیچ شاپرک...", fontSize = 14.sp, color = WhitePure)
+                            Text(text = "در حال ثبت دسترسی آزمون...", fontSize = 14.sp, color = WhitePure)
                         } else {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = WhitePure, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    imageVector = Icons.Default.LockOpen,
+                                    contentDescription = null,
+                                    tint = WhitePure,
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "پرداخت و فعال‌سازی آزمون ($priceFormatted)",
+                                    text = "تایید و بازگشایی رایگان آزمون",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = WhitePure
@@ -590,7 +425,7 @@ fun PaymentReceiptDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = "پرداخت با موفقیت انجام شد",
+                    text = "دسترسی آزمون با موفقیت فعال شد",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     color = appColors.success
@@ -617,12 +452,12 @@ fun PaymentReceiptDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ReceiptRow(label = "عنوان دوره / آزمون:", value = receipt.title)
-                        ReceiptRow(label = "مبلغ پرداختی:", value = "${String.format("%,d", receipt.amountRials)} ریال")
-                        ReceiptRow(label = "کد رهگیری شاپرک:", value = receipt.trackingCode, isHighlight = true)
-                        ReceiptRow(label = "شناسه تراکنش:", value = receipt.transactionId)
-                        ReceiptRow(label = "شماره کارت پرداخت‌کننده:", value = receipt.cardNumberMasked)
+                        ReceiptRow(label = "وضعیت دسترسی:", value = receipt.status)
+                        ReceiptRow(label = "کد پیگیری فعال‌سازی:", value = receipt.trackingCode, isHighlight = true)
+                        ReceiptRow(label = "شناسه ثبت:", value = receipt.transactionId)
+                        ReceiptRow(label = "شیوه فعال‌سازی:", value = receipt.cardNumberMasked)
                         ReceiptRow(label = "تاریخ و ساعت ثبت:", value = receipt.date)
-                        ReceiptRow(label = "درگاه پذیرنده:", value = receipt.gatewayProvider)
+                        ReceiptRow(label = "مسیر تایید:", value = receipt.gatewayProvider)
                     }
                 }
 

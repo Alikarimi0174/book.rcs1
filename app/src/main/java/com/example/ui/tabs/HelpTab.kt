@@ -33,8 +33,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
@@ -88,6 +90,7 @@ import com.example.model.EmergencyOutboxItem
 import com.example.model.RedCrescentCenter
 import com.example.ui.components.ArticleReadingProgressBar
 import com.example.ui.components.HandsFreeTtsBar
+import com.example.ui.components.MedicalDisclaimerNoticeCard
 import com.example.ui.components.buildEmergencyTtsSections
 import com.example.ui.components.calculateReadingProgress
 import com.example.ui.theme.GoldBadge
@@ -130,6 +133,7 @@ fun HelpTab(
     smsTemplates: List<EmergencySmsTemplateEntity> = emptyList(),
     onOpenSmsTemplates: () -> Unit = {},
     onQuickSendSmsTemplate: (EmergencySmsTemplateEntity) -> Unit = {},
+    onOpenCategories: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appColors = MaterialTheme.appColors
@@ -360,6 +364,67 @@ fun HelpTab(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenCategories)
+                        .testTag("help_open_categories_btn"),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = appColors.cardSurface),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, RedPrimary.copy(alpha = 0.28f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(appColors.redSoftContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Category,
+                                    contentDescription = null,
+                                    tint = appColors.redText,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "صفحه دسته‌بندی آموزشی موضوعات",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = appColors.textPrimary
+                                )
+                                Text(
+                                    text = "سوختگی، شکستگی، احیای قلبی و آموزش گام‌به‌گام",
+                                    fontSize = 11.sp,
+                                    color = appColors.textMuted
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = "باز کردن صفحه دسته‌بندی",
+                            tint = appColors.redText,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
@@ -418,6 +483,10 @@ fun HelpTab(
                         onClick = { onSelectEmergency(action) }
                     )
                 }
+            }
+
+            item {
+                MedicalDisclaimerNoticeCard()
             }
 
             item {

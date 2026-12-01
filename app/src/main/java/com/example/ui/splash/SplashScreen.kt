@@ -137,7 +137,7 @@ fun SplashScreen(
             Spacer(modifier = Modifier.height(18.dp))
 
             Text(
-                text = "امداد و نجات هلال احمر",
+                text = "کمک‌های اولیه و آمادگی امداد",
                 fontSize = 23.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = WhitePure,
@@ -145,7 +145,7 @@ fun SplashScreen(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "سامانه هوشمند کمک‌های اولیه و فوریت‌های امدادی",
+                text = "راهنمای آموزشی مستقل کمک‌های اولیه و آمادگی در حوادث",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 color = WhitePure.copy(alpha = 0.88f),

@@ -24,6 +24,7 @@ object AppNavRoutes {
     const val SETTINGS = "settings"
     const val PROFILE = "profile"
     const val CONTACT = PROFILE
+    const val FIRST_AID_CATEGORIES = "first_aid_categories"
 }
 
 enum class MainSectionDestination(

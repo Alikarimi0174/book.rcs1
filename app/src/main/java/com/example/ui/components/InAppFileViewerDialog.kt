@@ -5,8 +5,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
-import android.net.Uri
 import android.os.ParcelFileDescriptor
+import androidx.core.graphics.createBitmap
+import androidx.core.net.toUri
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.compose.foundation.Image
@@ -373,7 +374,7 @@ private fun InAppPdfRendererView(
                     val renderScale = (2f * zoomScale.coerceIn(1f, 2.5f))
                     val w = (page.width * renderScale).toInt().coerceIn(400, 2200)
                     val h = (page.height * renderScale).toInt().coerceIn(400, 3200)
-                    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    val bitmap = createBitmap(w, h)
                     val canvas = AndroidCanvas(bitmap)
                     canvas.drawColor(AndroidColor.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -929,7 +930,7 @@ private fun InAppVideoPlayerView(
                         val controller = MediaController(ctx)
                         controller.setAnchorView(this)
                         setMediaController(controller)
-                        setVideoURI(Uri.fromFile(file))
+                        setVideoURI(file.toUri())
                         setOnPreparedListener { mp ->
                             mp.isLooping = false
                             start()

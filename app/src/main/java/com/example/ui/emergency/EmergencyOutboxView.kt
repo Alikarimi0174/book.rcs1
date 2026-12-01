@@ -224,7 +224,7 @@ private fun OutboxItemRow(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = "مختصات: ${String.format("%.4f", item.latitude)}° N , ${String.format("%.4f", item.longitude)}° E | مقصد: ${item.targetNumber} هلال احمر",
+                text = "مختصات: ${String.format(Locale.US, "%.4f", item.latitude)}° N , ${String.format(Locale.US, "%.4f", item.longitude)}° E | مقصد: ${item.targetNumber} هلال احمر",
                 fontSize = 10.sp,
                 color = appColors.textSecondary,
                 fontWeight = FontWeight.Medium

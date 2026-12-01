@@ -263,7 +263,7 @@ fun ServerConnectionGuideDialog(
                             EndpointRow(label = "سرویس ورود کاربر و مربی:", value = "POST /api/auth/login")
                             EndpointRow(label = "سرویس دریافت آموزش‌ها و سناریوها:", value = "GET /api/topics/sync")
                             EndpointRow(label = "سرویس فایل‌ها و ویدئوهای کلاسی:", value = "GET /api/resources/classroom")
-                            EndpointRow(label = "سرویس درگاه‌های پرداخت آنلاین:", value = "POST /api/payment/shaparak/init")
+                            EndpointRow(label = "پروتکل ارتباطی:", value = "HTTPS TLS (بدون ترافیک ناامن)")
                         }
                     }
 
@@ -307,9 +307,9 @@ fun ServerConnectionGuideDialog(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // 4. Iranian Bank Gateways (az-iranian-bank-gateways)
+                    // 4. Privacy & Store Compliance Summary
                     Text(
-                        text = "۳. معماری درگاه‌های پرداخت بانکی بر اساس سورس گیت‌هاب:",
+                        text = "۳. امنیت، حریم خصوصی و انتشار در کافه‌بازار:",
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         color = appColors.textPrimary
@@ -323,62 +323,17 @@ fun ServerConnectionGuideDialog(
                         border = BorderStroke(1.dp, appColors.borderStrong)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Code,
-                                    contentDescription = null,
-                                    tint = appColors.textAccentNavy,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "ریپازیتوری مرجع گیت‌هاب:",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = appColors.textPrimary
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "https://github.com/ali-zahedi/az-iranian-bank-gateways.git",
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = appColors.redText,
-                                fontWeight = FontWeight.Bold
+                            FeaturePoint(
+                                icon = Icons.Default.Security,
+                                title = "عدم دریافت اطلاعات بانکی درون برنامه",
+                                desc = "هیچ شماره کارت، CVV2 یا رمز پویایی در برنامه دریافت نمی‌شود و دسترسی آزمون‌های ویژه با کد کلاسی یا بورسیه آموزشی فعال می‌گردد."
                             )
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "درگاه‌های پیاده‌سازی شده بر اساس ساختار این پکیج شامل موارد زیر است:",
-                                fontSize = 11.sp,
-                                color = appColors.textSecondary
+                            FeaturePoint(
+                                icon = Icons.Default.Language,
+                                title = "دسترسی لحظه‌ای موقعیت و حذف داده",
+                                desc = "موقعیت GPS تنها با رضایت شما و در زمان استفاده از نقشه یا ارسال پیامک اضطراری ۱۱۲ به کار می‌رود و کاربر امکان پاک‌سازی کامل داده‌ها را دارد."
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            val gateways = listOf(
-                                "زرین‌پال (ZarinPal) - درگاه پرداخت واسط هوشمند شاپرک",
-                                "به‌پرداخت ملت (Mellat) - پروتکل SOAP و REST",
-                                "پرداخت الکترونیک سامان (Saman / SEP)",
-                                "تجارت الکترونیک پارسیان (Parsian / PEC)",
-                                "پرداخت الکترونیک سداد (Sadad - بانک ملی)",
-                                "پرداخت الکترونیک پاسارگاد (Pasargad / PEP)",
-                                "آسان پرداخت (Asan Pardakht - آپ)"
-                            )
-
-                            gateways.forEach { gw ->
-                                Row(
-                                    modifier = Modifier.padding(vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(RedPrimary)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(text = gw, fontSize = 11.sp, color = appColors.textPrimary)
-                                }
-                            }
                         }
                     }
 

@@ -25,7 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
@@ -96,6 +98,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.Quiz
 import com.example.model.Topic
 import com.example.ui.components.ArticleReadingProgressBar
+import com.example.ui.components.MedicalDisclaimerNoticeCard
 import com.example.ui.components.HandsFreeTtsBar
 import com.example.ui.components.InteractiveQuickQuizSection
 import com.example.ui.components.OfflineSyncBanner
@@ -154,12 +157,43 @@ fun LearningTab(
     onOpenInstructorRegistration: () -> Unit = {},
     onOpenProfile: () -> Unit = {},
     onQuickQuizCompleted: (topicTitle: String, correctCount: Int, totalCount: Int) -> Unit = { _, _, _ -> },
+    allTopics: List<Topic> = topics,
+    onMarkTopicCompleted: (String) -> Unit = {},
+    onStartQuiz: (Quiz) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var currentSection by remember { mutableIntStateOf(0) } // 0: دوره‌ها و ویدیوها, 1: کلاس و آزمون استانی
+    var currentSection by remember { mutableIntStateOf(0) } // 0: دوره‌ها, 1: دسته‌بندی موضوعات, 2: کلاس و آزمون استانی
     val appColors = MaterialTheme.appColors
 
     if (currentSection == 1) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .background(appColors.backgroundSubtle)
+        ) {
+            LearningModeHeaderBar(
+                currentSection = currentSection,
+                onSelectSection = { currentSection = it },
+                isDarkMode = isDarkMode,
+                onToggleTheme = onToggleTheme,
+                themeButtonTestTag = "categories_theme_toggle_button"
+            )
+            FirstAidCategoriesScreen(
+                topics = allTopics.ifEmpty { topics },
+                completedTopicIds = completedTopicIds,
+                downloadedTopicIds = downloadedTopicIds,
+                onMarkTopicCompleted = onMarkTopicCompleted,
+                onToggleDownload = onToggleDownload,
+                onStartQuiz = onStartQuiz,
+                onOpenFullTopicDetail = onTopicSelected,
+                onWatchVideo = onWatchVideo,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        return
+    }
+
+    if (currentSection == 2) {
         ClassroomScreen(
             userProfile = userProfile,
             classResources = classResources,
@@ -182,89 +216,18 @@ fun LearningTab(
             allProvinces = allProvinces,
             onOpenInstructorRegistration = onOpenInstructorRegistration,
             topModeSwitcherContent = {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 2.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TabRow(
-                            selectedTabIndex = currentSection,
-                            modifier = Modifier.weight(1f),
-                            containerColor = Color.Transparent,
-                            contentColor = appColors.redText,
-                            indicator = { tabPositions ->
-                                TabRowDefaults.SecondaryIndicator(
-                                    Modifier.tabIndicatorOffset(tabPositions[currentSection]),
-                                    color = RedPrimary,
-                                    height = 3.dp
-                                )
-                            },
-                            divider = {}
-                        ) {
-                            Tab(
-                                selected = currentSection == 0,
-                                onClick = { currentSection = 0 },
-                                text = {
-                                    Text(
-                                        "دوره‌های تخصصی",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (currentSection == 0) appColors.redText else appColors.textMuted,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            )
-                            Tab(
-                                selected = currentSection == 1,
-                                onClick = { currentSection = 1 },
-                                text = {
-                                    Text(
-                                        "کلاس و آزمون استانی",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (currentSection == 1) appColors.redText else appColors.textMuted,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(6.dp))
-
-                        IconButton(
-                            onClick = onToggleTheme,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(if (isDarkMode) NavyDark else appColors.redSoftContainer)
-                                .then(if (isDarkMode) Modifier.border(1.dp, appColors.borderStrong, CircleShape) else Modifier)
-                                .testTag("classroom_theme_toggle_button")
-                        ) {
-                            Icon(
-                                imageVector = if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
-                                contentDescription = "تغییر تم",
-                                tint = if (isDarkMode) GoldBadge else RedPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
+                LearningModeHeaderBar(
+                    currentSection = currentSection,
+                    onSelectSection = { currentSection = it },
+                    isDarkMode = isDarkMode,
+                    onToggleTheme = onToggleTheme,
+                    themeButtonTestTag = "classroom_theme_toggle_button"
+                )
             },
             modifier = modifier
         )
         return
     }
-
-    val filteredTopics = topics
 
     LazyColumn(
         modifier = modifier
@@ -276,7 +239,7 @@ fun LearningTab(
         item {
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Mode Switcher Tab Row
+            // Mode Switcher Tab Row (دوره‌های تخصصی / دسته‌بندی موضوعات / کلاس و آزمون استانی)
             TabRow(
                 selectedTabIndex = currentSection,
                 containerColor = appColors.cardSurface,
@@ -297,20 +260,23 @@ fun LearningTab(
                 Tab(
                     selected = currentSection == 0,
                     onClick = { currentSection = 0 },
+                    modifier = Modifier.testTag("learning_mode_courses"),
                     text = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 Icons.Default.Book,
                                 contentDescription = null,
                                 tint = if (currentSection == 0) appColors.redText else appColors.textMuted,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                "دوره‌های تخصصی",
-                                fontSize = 13.sp,
+                                "دوره‌ها",
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (currentSection == 0) appColors.redText else appColors.textMuted
+                                color = if (currentSection == 0) appColors.redText else appColors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -318,20 +284,47 @@ fun LearningTab(
                 Tab(
                     selected = currentSection == 1,
                     onClick = { currentSection = 1 },
+                    modifier = Modifier.testTag("learning_mode_categories"),
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Default.Category,
+                                contentDescription = null,
+                                tint = if (currentSection == 1) appColors.redText else appColors.textMuted,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                "دسته‌بندی‌ها",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (currentSection == 1) appColors.redText else appColors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                )
+                Tab(
+                    selected = currentSection == 2,
+                    onClick = { currentSection = 2 },
+                    modifier = Modifier.testTag("learning_mode_classroom"),
                     text = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 Icons.Default.School,
                                 contentDescription = null,
-                                tint = if (currentSection == 1) appColors.redText else appColors.textMuted,
-                                modifier = Modifier.size(16.dp)
+                                tint = if (currentSection == 2) appColors.redText else appColors.textMuted,
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                "کلاس و آزمون استانی",
-                                fontSize = 13.sp,
+                                "کلاس و آزمون",
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (currentSection == 1) appColors.redText else appColors.textMuted
+                                color = if (currentSection == 2) appColors.redText else appColors.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -487,6 +480,12 @@ fun LearningTab(
                                         "quiz_bleeding" -> "آزمون مهار خونریزی"
                                         "quiz_burns" -> "آزمون سوختگی‌ها"
                                         "quiz_fracture" -> "آزمون شکستگی و آتل‌بندی"
+                                        "quiz_poisoning" -> "آزمون مسمومیت‌ها و گزش"
+                                        "quiz_heatstroke" -> "آزمون گرمازدگی و سرمازدگی"
+                                        "quick_cpr" -> "آزمون سریع احیای قلبی (CPR)"
+                                        "quick_choking" -> "آزمون سریع رفع خفگی"
+                                        "quick_burns" -> "آزمون سریع سوختگی‌ها"
+                                        "quick_bleeding" -> "آزمون سریع مهار خونریزی"
                                         else -> quizId
                                     },
                                     fontSize = 13.sp,
@@ -502,6 +501,68 @@ fun LearningTab(
                             }
                         }
                     }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Prominent Shortcut Card to First Aid Categorized Step-by-Step Guide
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { currentSection = 1 }
+                    .testTag("open_first_aid_categories_card"),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = appColors.redSoftContainer),
+                border = androidx.compose.foundation.BorderStroke(1.dp, RedPrimary.copy(alpha = 0.35f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(RedPrimary),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Category,
+                                contentDescription = null,
+                                tint = WhitePure,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "دسته‌بندی موضوعات کمک‌های اولیه",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = appColors.redOnSoftContainer
+                            )
+                            Text(
+                                text = "سوختگی، شکستگی، احیای قلبی و ... با مراحل گام‌به‌گام",
+                                fontSize = 11.sp,
+                                color = appColors.textSecondary
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = "مشاهده دسته‌بندی‌ها",
+                        tint = appColors.redText,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
 
@@ -632,7 +693,7 @@ fun LearningTab(
                 }
 
                 Text(
-                    text = "فیلتر مستقیم از پایگاه داده محلی (Room) • ${filteredTopics.size} درس",
+                    text = "فیلتر مستقیم از پایگاه داده محلی (Room) • ${topics.size} درس",
                     fontSize = 11.sp,
                     color = appColors.textMuted
                 )
@@ -640,7 +701,7 @@ fun LearningTab(
         }
 
         // Empty Search Results State
-        if (filteredTopics.isEmpty()) {
+        if (topics.isEmpty()) {
             item {
                 Card(
                     modifier = Modifier
@@ -692,7 +753,7 @@ fun LearningTab(
         }
 
         // Course / Topic Cards
-        items(filteredTopics) { topic ->
+        items(topics) { topic ->
             val isCompleted = completedTopicIds.contains(topic.id)
             val isDownloaded = downloadedTopicIds.contains(topic.id)
 
@@ -707,7 +768,112 @@ fun LearningTab(
         }
 
         item {
+            MedicalDisclaimerNoticeCard()
+        }
+
+        item {
             Spacer(modifier = Modifier.height(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun LearningModeHeaderBar(
+    currentSection: Int,
+    onSelectSection: (Int) -> Unit,
+    isDarkMode: Boolean,
+    onToggleTheme: () -> Unit,
+    themeButtonTestTag: String
+) {
+    val appColors = MaterialTheme.appColors
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TabRow(
+                selectedTabIndex = currentSection,
+                modifier = Modifier.weight(1f),
+                containerColor = Color.Transparent,
+                contentColor = appColors.redText,
+                indicator = { tabPositions ->
+                    TabRowDefaults.SecondaryIndicator(
+                        Modifier.tabIndicatorOffset(tabPositions[currentSection]),
+                        color = RedPrimary,
+                        height = 3.dp
+                    )
+                },
+                divider = {}
+            ) {
+                Tab(
+                    selected = currentSection == 0,
+                    onClick = { onSelectSection(0) },
+                    text = {
+                        Text(
+                            "دوره‌ها",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (currentSection == 0) appColors.redText else appColors.textMuted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                )
+                Tab(
+                    selected = currentSection == 1,
+                    onClick = { onSelectSection(1) },
+                    text = {
+                        Text(
+                            "دسته‌بندی‌ها",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (currentSection == 1) appColors.redText else appColors.textMuted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                )
+                Tab(
+                    selected = currentSection == 2,
+                    onClick = { onSelectSection(2) },
+                    text = {
+                        Text(
+                            "کلاس و آزمون",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (currentSection == 2) appColors.redText else appColors.textMuted,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                )
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            IconButton(
+                onClick = onToggleTheme,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(if (isDarkMode) NavyDark else appColors.redSoftContainer)
+                    .then(if (isDarkMode) Modifier.border(1.dp, appColors.borderStrong, CircleShape) else Modifier)
+                    .testTag(themeButtonTestTag)
+            ) {
+                Icon(
+                    imageVector = if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
+                    contentDescription = "تغییر تم",
+                    tint = if (isDarkMode) GoldBadge else RedPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }

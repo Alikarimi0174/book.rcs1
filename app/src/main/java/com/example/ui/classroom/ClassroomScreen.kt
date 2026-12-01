@@ -79,7 +79,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.Locale
 import androidx.compose.ui.window.Dialog
 import com.example.model.ClassResource
 import com.example.model.InstructorExam
@@ -1013,14 +1012,14 @@ fun InstructorExamCard(
                             Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = GoldBadge, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "دسترسی ویژه به بانک نمونه سوالات و آزمون",
+                                text = "دسترسی ویژه کلاسی به بانک نمونه سوالات",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = appColors.textPrimary
                             )
                         }
                         Text(
-                            text = "${String.format(Locale.US, "%,d", if (exam.priceRials > 0) exam.priceRials else 350000L)} ریال",
+                            text = "نیازمند کد کلاسی / بورسیه",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = appColors.redText
@@ -1071,7 +1070,7 @@ fun InstructorExamCard(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = WhitePure, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(text = "خرید و فعال‌سازی آنلاین", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = WhitePure)
+                                Text(text = "فعال‌سازی دسترسی آزمون", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = WhitePure)
                             }
                         }
                     }

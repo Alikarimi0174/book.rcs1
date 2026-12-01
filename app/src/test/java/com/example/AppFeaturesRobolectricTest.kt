@@ -2,19 +2,39 @@ package com.example
 
 import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.FirstAidRepository
 import com.example.data.local.AppDatabase
 import com.example.data.local.RegisteredUserEntity
+import com.example.model.InstructorExam
+import com.example.model.OfflineCacheStatus
 import com.example.model.ScopeType
 import com.example.model.ThemeMode
+import com.example.model.UserProfile
 import com.example.model.UserRole
+import com.example.ui.components.AboutAppDialog
+import com.example.ui.components.MedicalDisclaimerDialog
+import com.example.ui.components.PaymentGatewayDialog
+import com.example.ui.components.PrivacyPolicyDialog
 import com.example.ui.components.buildDocumentTtsSections
 import com.example.ui.components.buildEmergencyTtsSections
 import com.example.ui.components.buildTopicTtsSections
 import com.example.ui.components.calculateReadingProgress
 import com.example.ui.components.parsePptxSlides
+import com.example.ui.tabs.SettingsTab
+import com.example.ui.theme.MyApplicationTheme
 import com.example.util.FileStorageHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -24,8 +44,10 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -38,6 +60,9 @@ import java.util.zip.ZipOutputStream
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class AppFeaturesRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     private lateinit var context: Context
     private lateinit var repository: FirstAidRepository
@@ -448,5 +473,122 @@ class AppFeaturesRobolectricTest {
         val migratedSystem = FirstAidRepository(context)
         assertEquals(ThemeMode.SYSTEM, migratedSystem.userProfile.value.themeMode)
         assertFalse(migratedSystem.userProfile.value.isDarkMode)
+    }
+
+    @Test
+    fun `deleteAccountAndAllLocalData clears user records prefs and resets session`() = runBlocking(Dispatchers.IO) {
+        val regResult = repository.registerUser(
+            name = "مریم محمدی",
+            nationalCode = "0081234562",
+            phoneNumber = "09123334455",
+            birthPlace = "شیراز",
+            activityProvince = "فارس",
+            role = UserRole.STUDENT,
+            instructorLicenseId = ""
+        )
+        assertTrue(regResult.isSuccess)
+        assertTrue(repository.userProfile.value.isLoggedIn)
+        assertNotNull(repository.userAccountDao.findByNationalCode("0081234562"))
+
+        repository.deleteAccountAndAllLocalData()
+
+        assertFalse(repository.userProfile.value.isLoggedIn)
+        assertEquals("", repository.userProfile.value.name)
+        assertNull(repository.userAccountDao.findByNationalCode("0081234562"))
+        val prefs = context.getSharedPreferences("first_aid_prefs", Context.MODE_PRIVATE)
+        assertFalse(prefs.getBoolean("is_logged_in", false))
+    }
+
+    @Test
+    fun `settingsTab displays legal card and opens privacy disclaimer about and delete dialogs`() {
+        var showPrivacy by mutableStateOf(false)
+        var showDisclaimer by mutableStateOf(false)
+        var showAbout by mutableStateOf(false)
+        var deletedCalled by mutableStateOf(false)
+
+        composeRule.setContent {
+            MyApplicationTheme(themeMode = ThemeMode.LIGHT) {
+                SettingsTab(
+                    profile = UserProfile(
+                        name = "سارا کریمی",
+                        role = UserRole.STUDENT,
+                        isLoggedIn = true
+                    ),
+                    offlineCacheStatus = OfflineCacheStatus(),
+                    onOpenPrivacyPolicy = { showPrivacy = true },
+                    onOpenMedicalDisclaimer = { showDisclaimer = true },
+                    onOpenAboutApp = { showAbout = true },
+                    onDeleteAccountData = { deletedCalled = true }
+                )
+                if (showPrivacy) PrivacyPolicyDialog(onDismiss = { showPrivacy = false })
+                if (showDisclaimer) MedicalDisclaimerDialog(onDismiss = { showDisclaimer = false })
+                if (showAbout) AboutAppDialog(onDismiss = { showAbout = false })
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_tab_screen")
+            .performScrollToNode(hasTestTag("legal_and_privacy_card"))
+        composeRule.onNodeWithTag("legal_and_privacy_card").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_privacy_policy_btn").performClick()
+        composeRule.onNodeWithTag("privacy_policy_dialog").assertIsDisplayed()
+        showPrivacy = false
+
+        composeRule.onNodeWithTag("settings_medical_disclaimer_btn").performClick()
+        composeRule.onNodeWithTag("medical_disclaimer_dialog").assertIsDisplayed()
+        showDisclaimer = false
+
+        composeRule.onNodeWithTag("settings_about_app_btn").performClick()
+        composeRule.onNodeWithTag("about_app_dialog").assertIsDisplayed()
+        showAbout = false
+
+        composeRule.onNodeWithTag("settings_tab_screen")
+            .performScrollToNode(hasTestTag("settings_delete_account_btn"))
+        composeRule.onNodeWithTag("settings_delete_account_btn").performClick()
+        composeRule.onNodeWithTag("delete_account_confirm_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_delete_account_btn").performClick()
+        assertTrue(deletedCalled)
+    }
+
+    @Test
+    fun `paymentGatewayDialog provides educational unlock without bank card or shaparak inputs`() {
+        var submittedLabel: String? = null
+        var submittedMode: String? = null
+
+        composeRule.setContent {
+            MyApplicationTheme(themeMode = ThemeMode.LIGHT) {
+                PaymentGatewayDialog(
+                    exam = InstructorExam(
+                        id = "exam_1",
+                        instructorId = "inst_1",
+                        instructorName = "مربی نمونه",
+                        instructorProvince = "تهران",
+                        scope = ScopeType.PROVINCIAL,
+                        title = "آزمون کمک‌های اولیه",
+                        description = "تست",
+                        questions = emptyList(),
+                        isActive = true,
+                        isPremium = true
+                    ),
+                    isProcessing = false,
+                    onConfirmPayment = { mask, gateway ->
+                        submittedLabel = mask
+                        submittedMode = gateway
+                    },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("payment_card_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("payment_cvv2_input").assertDoesNotExist()
+        composeRule.onNodeWithText("درگاه پرداخت اینترنتی شاپرک").assertDoesNotExist()
+        composeRule.onNodeWithTag("submit_payment_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+
+        assertEquals("بورسیه آموزشی فراگیر", submittedLabel)
+        assertEquals("فعال‌سازی رایگان آموزشی (بورسیه فراگیر)", submittedMode)
     }
 }

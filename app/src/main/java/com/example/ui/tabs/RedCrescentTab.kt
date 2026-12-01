@@ -291,7 +291,7 @@ fun RedCrescentTab(
                             color = appColors.textPrimary
                         )
                         Text(
-                            text = "سامانه هلال احمر",
+                            text = "آشنایی با امدادگری داوطلبانه",
                             fontSize = 10.sp,
                             color = appColors.textMuted
                         )
