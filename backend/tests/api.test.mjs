@@ -5,6 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { createAppServer } from '../src/server.mjs';
+import { createExpressServer } from '../server.js';
 
 function makeValidNationalCode(prefix9) {
   let sum = 0;
@@ -322,5 +323,115 @@ test('Full-stack acceptance: unified auth, RBAC, multipart upload, shared exams,
     assert.equal(deletedCourse.isDeleted, true);
   } finally {
     await srv.close();
+  }
+});
+
+test('Express.js backend/server.js enforces JWT auth, handles courses/scenarios/sync, and serves STORAGE_DIR safely', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mtdev-express-server-test-'));
+  const storageDir = path.join(tmpDir, 'storage');
+  fs.mkdirSync(storageDir, { recursive: true });
+  fs.writeFileSync(path.join(storageDir, 'sample-guide.txt'), 'Hilal Ahmar Storage Content', 'utf8');
+
+  const { app, db } = createExpressServer({
+    dbPath: path.join(tmpDir, 'test.sqlite'),
+    storageDir
+  });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const addr = server.address();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const healthResp = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthResp.status, 200);
+
+    // Unauthenticated protected endpoints reject with 401
+    const unauthCourse = await fetch(`${baseUrl}/api/courses`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Unauthorized' })
+    });
+    assert.equal(unauthCourse.status, 401);
+
+    // Register Instructor via Express JWT
+    const instructorCode = makeValidNationalCode('003456789');
+    const regResp = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        nationalCode: instructorCode,
+        mobileNumber: '09120001122',
+        fullName: 'مربی تست اکسپرس',
+        role: 'INSTRUCTOR',
+        licenseId: 'EXP-101'
+      })
+    });
+    assert.equal(regResp.status, 201);
+    const { token } = await regResp.json();
+    assert.ok(token);
+
+    // Create course + fetch scenarios + pull sync
+    const createCourse = await fetch(`${baseUrl}/api/courses`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        id: 'crs_express_1',
+        title: 'دوره اکسپرس',
+        shortDesc: 'آموزش سریع',
+        category: 'تروما',
+        steps: ['مرحله ۱']
+      })
+    });
+    assert.equal(createCourse.status, 201);
+
+    const scenariosResp = await fetch(`${baseUrl}/api/scenarios`);
+    assert.equal(scenariosResp.status, 200);
+    assert.ok((await scenariosResp.json()).length > 0);
+
+    const syncPullResp = await fetch(`${baseUrl}/api/sync/pull?since=0`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(syncPullResp.status, 200);
+    const pulled = await syncPullResp.json();
+    assert.ok(pulled.courses.some((c) => c.id === 'crs_express_1'));
+    assert.ok(typeof pulled.nextSince === 'number' && pulled.nextSince > 0);
+    assert.ok(typeof pulled.totalChanges === 'number' && pulled.totalChanges > 0);
+    assert.ok(Array.isArray(pulled.syncLog));
+
+    // Incremental pull after nextSince returns zero changes until another mutation occurs
+    const emptyDeltaResp = await fetch(`${baseUrl}/api/sync/pull?since=${pulled.nextSince}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(emptyDeltaResp.status, 200);
+    const emptyDelta = await emptyDeltaResp.json();
+    assert.equal(emptyDelta.totalChanges, 0);
+
+    // ISO-8601 since timestamp is accepted; invalid since returns 400
+    const isoResp = await fetch(`${baseUrl}/api/sync/pull?since=2099-01-01T00:00:00.000Z`);
+    assert.equal(isoResp.status, 200);
+    assert.equal((await isoResp.json()).totalChanges, 0);
+
+    const badSinceResp = await fetch(`${baseUrl}/api/sync/pull?since=not-a-timestamp`);
+    assert.equal(badSinceResp.status, 400);
+
+    // Static file from STORAGE_DIR + traversal block
+    const staticResp = await fetch(`${baseUrl}/storage/resources/sample-guide.txt`);
+    assert.equal(staticResp.status, 200);
+    assert.equal(await staticResp.text(), 'Hilal Ahmar Storage Content');
+
+    const traversalResp = await fetch(`${baseUrl}/storage/resources/..%2Fpackage.json`);
+    assert.equal(traversalResp.status, 403);
+
+    // Invalid JSON hits Express error handler cleanly with 400
+    const badJsonResp = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid-json'
+    });
+    assert.equal(badJsonResp.status, 400);
+  } finally {
+    db.close();
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

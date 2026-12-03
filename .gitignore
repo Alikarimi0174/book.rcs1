@@ -17,3 +17,8 @@ local.properties
 .env
 debug.keystore
 *.jks
+node_modules/
+backend/node_modules/
+backend/data/
+backend/storage/
+

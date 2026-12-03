@@ -1,11 +1,8 @@
 -- Unified MySQL 8 / MariaDB Schema for Hilal Ahmar First-Aid (mt-dev.ir & app.mt-dev.ir)
--- Deployable on Iranian cPanel shared hosts or managed MySQL instances
+-- Safe for Iranian cPanel phpMyAdmin: select your database first, then Import this file.
 
-CREATE DATABASE IF NOT EXISTS hilal_ahmar_mtdev
-  CHARACTER SET utf8mb4
-  COLLATE utf8mb4_unicode_ci;
-
-USE hilal_ahmar_mtdev;
+SET NAMES utf8mb4;
+SET time_zone = '+00:00';
 
 CREATE TABLE IF NOT EXISTS users (
   id CHAR(36) PRIMARY KEY,
