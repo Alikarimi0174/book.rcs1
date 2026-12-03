@@ -1,0 +1,21 @@
+{
+  "name": "هلال احمر - سامانه آموزش کمک‌های اولیه و امداد فوری",
+  "short_name": "هلال احمر",
+  "description": "نسخه وب یکپارچه آموزش کمک‌های اولیه، آزمون آنلاین، پنل مربیان و فوریت‌های ۱۱۵/۱۱۲ متصل به mt-dev.ir",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "dir": "rtl",
+  "lang": "fa",
+  "background_color": "#F8FAFC",
+  "theme_color": "#C8102E",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+# نمونه تنظیم .htaccess برای دامنه اصلی mt-dev.ir در هاست cPanel (در صورت نیاز به Reverse Proxy دستی)
+# توجه: اگر در cPanel از "Setup Node.js App" (Phusion Passenger) روی مسیر /api استفاده می‌کنید،
+# این فایل را فقط زمانی فعال کنید که بخواهید درخواست‌های /api/* را به پورت لوکال Node.js هدایت کنید.
+
+RewriteEngine On
+
+# هدایت اجباری به HTTPS
+RewriteCond %{HTTPS} !=on
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# هدایت درخواست‌های API به سرویس Node.js روی پورت 3000
+RewriteCond %{REQUEST_URI} ^/api/ [NC]
+RewriteRule ^api/(.*)$ http://127.0.0.1:3000/api/$1 [P,L]

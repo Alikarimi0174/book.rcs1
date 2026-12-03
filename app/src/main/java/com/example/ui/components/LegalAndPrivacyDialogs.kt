@@ -1,7 +1,10 @@
 package com.example.ui.components
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,11 +22,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -43,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.net.toUri
 import com.example.BuildConfig
 import com.example.ui.theme.NavyDark
 import com.example.ui.theme.NavyPrimary
@@ -84,8 +92,8 @@ fun PrivacyPolicyDialog(
             body = "در صورت استفاده از تست اتصال به سرور www.mt-dev.ir یا بخش پرسش برخط، تنها عبارت جستجو یا درخواست همگام‌سازی ارسال می‌شود. هیچ داده بانکی، شماره کارت، CVV2 یا رمز پویایی در برنامه دریافت یا ذخیره نمی‌شود."
         )
         PolicyParagraph(
-            heading = "۴. حذف حساب و اطلاعات کاربری",
-            body = "شما می‌توانید در هر زمان از بخش «تنظیمات > حریم خصوصی و حذف داده‌ها» تمامی اطلاعات ثبت‌شده، حساب کاربری محلی و حافظه کش آفلاین خود را به صورت کامل و برگشت‌ناپذیر از دستگاه پاک نمایید."
+            heading = "۴. حذف حساب و ارتباط با سازنده",
+            body = "شما می‌توانید در هر زمان از بخش «تنظیمات > حریم خصوصی و حذف داده‌ها» تمامی اطلاعات ثبت‌شده، حساب کاربری محلی و حافظه کش آفلاین خود را به صورت کامل و برگشت‌ناپذیر از دستگاه پاک نمایید.\nارتباط با سازنده و مسئول پاسخ‌گویی (علی اکبر کریمی): ایمیل alikarimi0174@gmail.com • شماره تماس 09016348994"
         )
     }
 }
@@ -147,6 +155,7 @@ fun AboutAppDialog(
     onDismiss: () -> Unit
 ) {
     val appColors = MaterialTheme.appColors
+    val context = LocalContext.current
     ComplianceInfoDialog(
         title = "درباره برنامه کمک‌های اولیه",
         subtitle = "نسخه ${BuildConfig.VERSION_NAME} • انتشار ویژه کافه‌بازار",
@@ -161,12 +170,116 @@ fun AboutAppDialog(
             body = "اپلیکیشن «کمک‌های اولیه» همراهی جامع برای یادگیری گام‌به‌گام مهارت‌های امدادی، دسترسی آفلاین به پروتکل‌های فوریت، مترونوم CPR، ارسال سریع پیامک موقعیت در شرایط اضطراری و برگزاری آزمون‌های تمرینی است."
         )
         PolicyParagraph(
-            heading = "هویت مستقل توسعه‌دهنده",
-            body = "این نرم‌افزار توسط تیم توسعه مستقل mt-dev طراحی و منتشر شده است و به عنوان یک ابزار آموزشی مستقل عرضه می‌شود. استفاده از تمامی دوره‌ها و ابزارهای کمک‌امداد برای کاربران آزاد است."
+            heading = "هویت مستقل سازنده",
+            body = "این نرم‌افزار توسط علی اکبر کریمی طراحی و توسعه داده شده است و به عنوان یک ابزار آموزشی مستقل عرضه می‌شود. استفاده از تمامی دوره‌ها و ابزارهای کمک‌امداد برای کاربران آزاد است."
         )
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("about_creator_info_card"),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = appColors.cardSurfaceElevated),
+            border = BorderStroke(1.dp, appColors.borderSubtle)
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "مشخصات کامل سازنده و پشتیبانی",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = appColors.textAccentNavy
+                )
+                CreatorDetailRow(
+                    icon = Icons.Default.Person,
+                    label = "نام سازنده:",
+                    value = "علی اکبر کریمی",
+                    onClick = null
+                )
+                HorizontalDivider(color = appColors.borderSubtle)
+                CreatorDetailRow(
+                    icon = Icons.Default.Email,
+                    label = "ایمیل پشتیبانی:",
+                    value = "alikarimi0174@gmail.com",
+                    onClick = {
+                        try {
+                            val emailIntent = Intent(Intent.ACTION_SENDTO).apply {
+                                data = "mailto:alikarimi0174@gmail.com".toUri()
+                                putExtra(Intent.EXTRA_SUBJECT, "پشتیبانی برنامه کمک‌های اولیه")
+                            }
+                            context.startActivity(emailIntent)
+                        } catch (_: Exception) {
+                        }
+                    }
+                )
+                HorizontalDivider(color = appColors.borderSubtle)
+                CreatorDetailRow(
+                    icon = Icons.Default.Call,
+                    label = "شماره تماس:",
+                    value = "09016348994",
+                    onClick = {
+                        try {
+                            val dialIntent = Intent(Intent.ACTION_DIAL, "tel:09016348994".toUri())
+                            context.startActivity(dialIntent)
+                        } catch (_: Exception) {
+                        }
+                    }
+                )
+            }
+        }
+
         PolicyParagraph(
-            heading = "پشتیبانی و ارتباط با ما",
-            body = "وب‌سایت رسمی: https://www.mt-dev.ir\nشماره امداد و نجات: ۱۱۲ • اورژانس پزشکی: ۱۱۵"
+            heading = "راه‌های تکمیلی و شماره‌های اضطراری",
+            body = "وب‌سایت: https://www.mt-dev.ir\nشماره امداد و نجات: ۱۱۲ • اورژانس پزشکی: ۱۱۵"
+        )
+    }
+}
+
+@Composable
+private fun CreatorDetailRow(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    onClick: (() -> Unit)?
+) {
+    val appColors = MaterialTheme.appColors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onClick)
+                        .padding(vertical = 4.dp, horizontal = 2.dp)
+                } else {
+                    Modifier.padding(vertical = 2.dp, horizontal = 2.dp)
+                }
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (onClick != null) appColors.infoBlue else appColors.textAccentNavy,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                color = appColors.textMuted
+            )
+        }
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (onClick != null) appColors.infoBlue else appColors.textPrimary
         )
     }
 }

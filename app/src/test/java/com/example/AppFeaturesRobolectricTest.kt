@@ -6,7 +6,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -540,11 +542,23 @@ class AppFeaturesRobolectricTest {
 
         composeRule.onNodeWithTag("settings_about_app_btn").performClick()
         composeRule.onNodeWithTag("about_app_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("about_creator_info_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNode(
+            hasText("علی اکبر کریمی") and hasAnyAncestor(hasTestTag("about_creator_info_card"))
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasText("alikarimi0174@gmail.com") and hasAnyAncestor(hasTestTag("about_creator_info_card"))
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasText("09016348994") and hasAnyAncestor(hasTestTag("about_creator_info_card"))
+        ).assertIsDisplayed()
         showAbout = false
 
         composeRule.onNodeWithTag("settings_tab_screen")
-            .performScrollToNode(hasTestTag("settings_delete_account_btn"))
-        composeRule.onNodeWithTag("settings_delete_account_btn").performClick()
+            .performScrollToNode(hasTestTag("account_role_settings_card"))
+        composeRule.onNodeWithTag("settings_delete_account_btn")
+            .assertIsDisplayed()
+            .performClick()
         composeRule.onNodeWithTag("delete_account_confirm_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("confirm_delete_account_btn").performClick()
         assertTrue(deletedCalled)

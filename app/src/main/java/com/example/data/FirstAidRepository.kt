@@ -34,16 +34,41 @@ import com.example.model.VideoTutorial
 import com.example.data.local.AppDatabase
 import com.example.data.local.CachedExamEntity
 import com.example.data.local.CachedResourceEntity
+import com.example.data.local.CategoryWithProceduresAndSteps
+import com.example.data.local.DownloadedFileDao
+import com.example.data.local.ExamAttemptEntity
 import com.example.data.local.FirstAidArticleEntity
+import com.example.data.local.FirstAidProcedureEntity
 import com.example.data.local.LessonEntity
 import com.example.data.local.EmergencyScenarioEntity
 import com.example.data.local.EmergencySmsTemplateEntity
+import com.example.data.local.ProcedureCategoryEntity
+import com.example.data.local.ProcedureStepEntity
+import com.example.data.local.ProcedureWithSteps
 import com.example.data.local.RedCrescentCenterEntity
 import com.example.data.local.RegisteredUserEntity
 import com.example.data.local.SavedEmergencyProtocolEntity
+import com.example.data.local.SearchableStepResult
+import com.example.data.local.SecureTokenStorage
+import com.example.data.local.SyncConflictEntity
+import com.example.data.local.SyncOperation
+import com.example.data.local.SyncStatus
 import com.example.data.remote.MtDevApiClient
+import com.example.data.remote.QuizSubmitRequestDto
 import com.example.data.remote.ServerConnectionResult
+import com.example.data.remote.UpdateProfileRequestDto
+import com.example.data.sync.FileDownloadManager
+import com.example.data.sync.ResourceDownloadResult
+import com.example.data.sync.SyncEngine
+import com.example.data.sync.SyncRunResult
+import com.example.data.sync.SyncWorker
 import com.example.util.FileStorageHelper
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -82,6 +107,13 @@ class FirstAidRepository(private val context: Context) {
     val emergencyProtocolDao = database.emergencyProtocolDao()
     val redCrescentCenterDao = database.redCrescentCenterDao()
     val emergencySmsTemplateDao = database.emergencySmsTemplateDao()
+    val firstAidProcedureDao = database.firstAidProcedureDao()
+    val downloadedFileDao: DownloadedFileDao = database.downloadedFileDao()
+    val examAttemptDao = database.examAttemptDao()
+    val syncConflictDao = database.syncConflictDao()
+    val tokenStorage = SecureTokenStorage(context)
+    val syncEngine by lazy { SyncEngine(database, tokenStorage, MtDevApiClient.apiService) }
+    val fileDownloadManager by lazy { FileDownloadManager(context, database, MtDevApiClient.apiService) }
 
     private val _userProfile = MutableStateFlow(loadUserProfile())
     val userProfile: StateFlow<UserProfile> = _userProfile.asStateFlow()
@@ -90,6 +122,8 @@ class FirstAidRepository(private val context: Context) {
     val outboxItems: StateFlow<List<EmergencyOutboxItem>> = _outboxItems.asStateFlow()
 
     private val _lastOfflineCacheTimestamp = MutableStateFlow(prefs.getLong("offline_cache_last_synced", 0L))
+    private val _lastSyncStatusMessage = MutableStateFlow(tokenStorage.getLastSyncStatusMessage())
+    val lastSyncStatusMessage: StateFlow<String> = _lastSyncStatusMessage.asStateFlow()
 
     fun isNetworkAvailable(): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
@@ -1075,6 +1109,8 @@ class FirstAidRepository(private val context: Context) {
     val studentSubmissions: StateFlow<List<StudentExamSubmission>> = _studentSubmissions.asStateFlow()
 
     init {
+        MtDevApiClient.initTokenStorage(tokenStorage)
+        SyncWorker.schedulePeriodicSync(context)
         repoScope.launch {
             seedLocalDatabaseIfEmpty()
             loadPersistedInstructorContent()
@@ -1371,10 +1407,10 @@ class FirstAidRepository(private val context: Context) {
             return Result.failure(IllegalArgumentException("کد ملی یا شماره تماس تکراری است. هر کاربر و مربی تنها با یک کد ملی و شماره تماس امکان ثبت‌نام دارد."))
         }
 
-        // Online sync with www.mt-dev.ir if network is available
+        // Online sync with mt-dev.ir if network is available
         if (isNetworkAvailable()) {
             try {
-                MtDevApiClient.apiService.registerUser(
+                val resp = MtDevApiClient.apiService.registerUser(
                     com.example.data.remote.RegisterRequestDto(
                         nationalCode = cleanNational,
                         mobileNumber = cleanMobile,
@@ -1385,6 +1421,15 @@ class FirstAidRepository(private val context: Context) {
                         licenseId = instructorLicenseId.trim()
                     )
                 )
+                val body = resp.body()
+                if (resp.isSuccessful && body?.success == true) {
+                    val access = body.token.orEmpty()
+                    val refresh = body.refreshToken.orEmpty()
+                    if (access.isNotBlank()) {
+                        tokenStorage.saveTokens(access, refresh, body.user?.id ?: cleanNational)
+                    }
+                    SyncWorker.enqueueImmediateSync(context)
+                }
             } catch (_: Exception) {}
         }
 
@@ -1420,14 +1465,20 @@ class FirstAidRepository(private val context: Context) {
         // 1. Authenticate against Room database
         val registered = userAccountDao.authenticate(cleanNational, cleanMobile, role.name)
         if (registered == null) {
-            // 2. Check if user exists on www.mt-dev.ir server
+            // 2. Check if user exists on mt-dev.ir server
             if (isNetworkAvailable()) {
                 try {
                     val resp = MtDevApiClient.apiService.loginUser(
                         com.example.data.remote.LoginRequestDto(cleanNational, cleanMobile, role.name)
                     )
-                    if (resp.isSuccessful && resp.body()?.success == true) {
-                        val serverUser = resp.body()?.user
+                    val body = resp.body()
+                    if (resp.isSuccessful && body?.success == true) {
+                        val access = body.token.orEmpty()
+                        val refresh = body.refreshToken.orEmpty()
+                        if (access.isNotBlank()) {
+                            tokenStorage.saveTokens(access, refresh, body.user?.id ?: cleanNational)
+                        }
+                        val serverUser = body.user
                         if (serverUser != null) {
                             userAccountDao.insertUser(
                                 RegisteredUserEntity(
@@ -1437,7 +1488,9 @@ class FirstAidRepository(private val context: Context) {
                                     birthPlace = serverUser.birthPlace,
                                     activityProvince = serverUser.activityProvince,
                                     role = serverUser.role,
-                                    licenseId = serverUser.licenseId ?: ""
+                                    licenseId = serverUser.licenseId ?: "",
+                                    syncStatus = SyncStatus.SYNCED,
+                                    version = serverUser.version
                                 )
                             )
                             val current = _userProfile.value
@@ -1449,10 +1502,15 @@ class FirstAidRepository(private val context: Context) {
                                 activityProvince = serverUser.activityProvince,
                                 role = role,
                                 instructorLicenseId = serverUser.licenseId ?: "",
+                                bloodGroup = serverUser.bloodGroup.ifBlank { current.bloodGroup },
+                                emergencyContact = serverUser.emergencyContact.ifBlank { current.emergencyContact },
+                                specialNotes = serverUser.specialNotes.ifBlank { current.specialNotes },
+                                totalPoints = maxOf(current.totalPoints, serverUser.totalPoints),
                                 isLoggedIn = true,
                                 hasCompletedOnboarding = true
                             )
                             saveUserProfile(updated)
+                            SyncWorker.enqueueImmediateSync(context)
                             return Result.success(updated)
                         }
                     }
@@ -1462,6 +1520,19 @@ class FirstAidRepository(private val context: Context) {
             return Result.failure(
                 IllegalArgumentException("کاربری با این کدملی و شماره همراه در سامانه ثبت‌نام نشده است. لطفاً ابتدا از منوی ثبت‌نام، حساب کاربری ایجاد فرمایید.")
             )
+        }
+
+        // Refresh remote session token seamlessly if online
+        if (isNetworkAvailable() && !tokenStorage.hasSession()) {
+            try {
+                val resp = MtDevApiClient.apiService.loginUser(
+                    com.example.data.remote.LoginRequestDto(cleanNational, cleanMobile, role.name)
+                )
+                val body = resp.body()
+                if (resp.isSuccessful && body?.success == true && !body.token.isNullOrBlank()) {
+                    tokenStorage.saveTokens(body.token, body.refreshToken.orEmpty(), body.user?.id ?: cleanNational)
+                }
+            } catch (_: Exception) {}
         }
 
         val current = _userProfile.value
@@ -1477,6 +1548,7 @@ class FirstAidRepository(private val context: Context) {
             hasCompletedOnboarding = true
         )
         saveUserProfile(updated)
+        SyncWorker.enqueueImmediateSync(context, replaceExisting = false)
         return Result.success(updated)
     }
 
@@ -1705,8 +1777,212 @@ class FirstAidRepository(private val context: Context) {
                     }
                 }
             }
+
+            if (firstAidProcedureDao.getProcedureCount() < emergencyTopics.size + learningTopics.size) {
+                val now = System.currentTimeMillis()
+                val categories = defaultProcedureCategories(now)
+                val procedures = mutableListOf<FirstAidProcedureEntity>()
+                val steps = mutableListOf<ProcedureStepEntity>()
+
+                emergencyTopics.forEach { em ->
+                    val existing = firstAidProcedureDao.getProcedureWithStepsById(em.id)?.procedure
+                    val catId = mapCategoryLabelToProcedureCategoryId(em.category)
+                    procedures.add(
+                        FirstAidProcedureEntity(
+                            id = em.id,
+                            categoryId = catId,
+                            title = em.title,
+                            summary = em.subtitle,
+                            criticalNotice = em.criticalNotice,
+                            targetGroup = em.targetGroup,
+                            severity = if (em.priority == 1) "CRITICAL" else "HIGH",
+                            emergencyNumber = if (em.id == "em_unresponsive_abnormal_breathing" || em.id == "em_fracture") "115" else "112",
+                            keywords = "${em.title}, ${em.subtitle}, ${em.category}, ${em.targetGroup}",
+                            isPinnedQuickAccess = existing?.isPinnedQuickAccess ?: (em.priority == 1),
+                            lastUpdated = now
+                        )
+                    )
+                    em.steps.forEachIndexed { idx, rawStep ->
+                        val colonIndex = rawStep.indexOf(':')
+                        val stepTitle = if (colonIndex in 1..48) {
+                            rawStep.substring(0, colonIndex).trim()
+                        } else {
+                            "گام ${idx + 1}"
+                        }
+                        val stepInstruction = if (colonIndex in 1..48) {
+                            rawStep.substring(colonIndex + 1).trim().ifBlank { rawStep }
+                        } else {
+                            rawStep
+                        }
+                        val caution = when (idx) {
+                            0 -> em.criticalNotice
+                            em.steps.lastIndex -> em.redCrescentTip
+                            else -> ""
+                        }
+                        val isCritical = (em.priority == 1 && idx == 0) ||
+                            rawStep.contains("فوری") ||
+                            rawStep.contains("۱۱۵") ||
+                            rawStep.contains("۱۱۲") ||
+                            rawStep.contains("تورنیکه") ||
+                            rawStep.contains("هایملیک")
+                        steps.add(
+                            ProcedureStepEntity(
+                                id = "${em.id}_step_${idx + 1}",
+                                procedureId = em.id,
+                                stepOrder = idx + 1,
+                                title = stepTitle,
+                                instruction = stepInstruction,
+                                cautionNote = caution,
+                                isCriticalStep = isCritical
+                            )
+                        )
+                    }
+                }
+
+                learningTopics.forEach { topic ->
+                    val existing = firstAidProcedureDao.getProcedureWithStepsById(topic.id)?.procedure
+                    val catId = mapTopicIdToProcedureCategoryId(topic.id)
+                    val isCriticalTopic = topic.id in setOf("cpr_topic", "choking_topic", "bleeding_topic")
+                    procedures.add(
+                        FirstAidProcedureEntity(
+                            id = topic.id,
+                            categoryId = catId,
+                            title = topic.title,
+                            summary = topic.shortDesc,
+                            criticalNotice = topic.emergencyTips.firstOrNull() ?: topic.donts.firstOrNull() ?: topic.overview,
+                            targetGroup = "فراگیران و عموم",
+                            severity = if (isCriticalTopic) "CRITICAL" else "HIGH",
+                            emergencyNumber = if (topic.id == "cpr_topic" || topic.id == "poisoning_topic") "115" else "112",
+                            keywords = "${topic.title}, ${topic.category}, ${topic.shortDesc}",
+                            isPinnedQuickAccess = existing?.isPinnedQuickAccess ?: isCriticalTopic,
+                            lastUpdated = now
+                        )
+                    )
+                    topic.steps.forEach { step ->
+                        steps.add(
+                            ProcedureStepEntity(
+                                id = "${topic.id}_step_${step.stepNumber}",
+                                procedureId = topic.id,
+                                stepOrder = step.stepNumber,
+                                title = step.title,
+                                instruction = step.description,
+                                cautionNote = step.caution.orEmpty(),
+                                isCriticalStep = !step.caution.isNullOrBlank() || (isCriticalTopic && step.stepNumber == 1)
+                            )
+                        )
+                    }
+                }
+
+                firstAidProcedureDao.replaceProcedureCatalog(
+                    categories = categories,
+                    procedures = procedures,
+                    steps = steps
+                )
+            }
         } catch (e: Exception) {
             e.printStackTrace()
+        }
+    }
+
+    private fun defaultProcedureCategories(now: Long = System.currentTimeMillis()): List<ProcedureCategoryEntity> = listOf(
+        ProcedureCategoryEntity(
+            id = "cat_cpr",
+            title = "احیای قلبی و تنفسی",
+            description = "توقف تنفس، ایست قلبی و عملیات احیای پایه (CPR)",
+            iconName = "cpr",
+            priorityOrder = 1,
+            isEmergencyCritical = true,
+            lastUpdated = now
+        ),
+        ProcedureCategoryEntity(
+            id = "cat_airway",
+            title = "انسداد تنفسی",
+            description = "خفگی بزرگسالان و نوزادان، مانور هایملیک و باز کردن راه هوایی",
+            iconName = "choking",
+            priorityOrder = 2,
+            isEmergencyCritical = true,
+            lastUpdated = now
+        ),
+        ProcedureCategoryEntity(
+            id = "cat_bleeding",
+            title = "تروما و خونریزی",
+            description = "مهار خونریزی شدید، پانسمان فشاری و بستن تورنیکه",
+            iconName = "bleeding",
+            priorityOrder = 3,
+            isEmergencyCritical = true,
+            lastUpdated = now
+        ),
+        ProcedureCategoryEntity(
+            id = "cat_unconscious",
+            title = "بیهوشی و ریکاوری",
+            description = "بررسی هوشیاری، وضعیت بهبودی و پایش تنفس",
+            iconName = "unconscious",
+            priorityOrder = 4,
+            isEmergencyCritical = true,
+            lastUpdated = now
+        ),
+        ProcedureCategoryEntity(
+            id = "cat_burns",
+            title = "سوختگی و حوادث حرارتی",
+            description = "سوختگی حرارتی و شیمیایی، گرمازدگی و سرمازدگی",
+            iconName = "burns",
+            priorityOrder = 5,
+            isEmergencyCritical = false,
+            lastUpdated = now
+        ),
+        ProcedureCategoryEntity(
+            id = "cat_fracture",
+            title = "تروما و شکستگی",
+            description = "بی‌حرکت‌سازی مفصل، آتل‌بندی ایمن و آسیب‌های اسکلتی",
+            iconName = "fracture",
+            priorityOrder = 6,
+            isEmergencyCritical = false,
+            lastUpdated = now
+        ),
+        ProcedureCategoryEntity(
+            id = "cat_poisoning",
+            title = "فوریت‌های مسمومیت",
+            description = "مسمومیت خوراکی، گاز مونوکسید کربن و گزش‌ها",
+            iconName = "poisoning",
+            priorityOrder = 7,
+            isEmergencyCritical = false,
+            lastUpdated = now
+        ),
+        ProcedureCategoryEntity(
+            id = "cat_preparedness",
+            title = "تجهیزات و آمادگی",
+            description = "اقلام کیت کمک‌های اولیه و آمادگی خانوادگی",
+            iconName = "kit",
+            priorityOrder = 8,
+            isEmergencyCritical = false,
+            lastUpdated = now
+        )
+    )
+
+    fun mapCategoryLabelToProcedureCategoryId(categoryLabel: String): String {
+        return when (categoryLabel.trim()) {
+            "همه", "", "ALL" -> "ALL"
+            "احیای قلبی و تنفسی", "اقدامات حیات‌بخش" -> "cat_cpr"
+            "انسداد تنفسی" -> "cat_airway"
+            "تروما و خونریزی", "تروما و جراحات" -> "cat_bleeding"
+            "بیهوشی و ریکاوری" -> "cat_unconscious"
+            "سوختگی و حوادث", "حوادث محیطی" -> "cat_burns"
+            "تروما و شکستگی" -> "cat_fracture"
+            "فوریت‌های مسمومیت" -> "cat_poisoning"
+            "تجهیزات و آمادگی" -> "cat_preparedness"
+            else -> "ALL"
+        }
+    }
+
+    private fun mapTopicIdToProcedureCategoryId(topicId: String): String {
+        return when (topicId) {
+            "cpr_topic" -> "cat_cpr"
+            "choking_topic" -> "cat_airway"
+            "bleeding_topic" -> "cat_bleeding"
+            "burns_topic", "heatstroke_topic" -> "cat_burns"
+            "fracture_topic" -> "cat_fracture"
+            "poisoning_topic" -> "cat_poisoning"
+            else -> "cat_preparedness"
         }
     }
 
@@ -1821,6 +2097,73 @@ class FirstAidRepository(private val context: Context) {
         emergencyProtocolDao.getSavedProtocols().map { protocols ->
             protocols.map { it.id }.toSet()
         }
+
+    fun observeProcedureCategories(): Flow<List<ProcedureCategoryEntity>> =
+        firstAidProcedureDao.observeAllCategories()
+
+    fun observeCategoriesWithProcedures(): Flow<List<CategoryWithProceduresAndSteps>> =
+        firstAidProcedureDao.observeCategoriesWithProcedures()
+
+    fun searchProceduresWithSteps(
+        query: String,
+        categoryId: String = "ALL",
+        onlyPinned: Boolean = false
+    ): Flow<List<ProcedureWithSteps>> =
+        firstAidProcedureDao.searchProceduresWithSteps(query.trim(), categoryId, onlyPinned)
+
+    fun searchEmergencySteps(
+        query: String,
+        categoryId: String = "ALL"
+    ): Flow<List<SearchableStepResult>> =
+        firstAidProcedureDao.searchEmergencySteps(query.trim(), categoryId)
+
+    suspend fun toggleProcedurePinned(procedureId: String): Boolean {
+        val existing = firstAidProcedureDao.getProcedureWithStepsById(procedureId)?.procedure ?: return false
+        val nextPinned = !existing.isPinnedQuickAccess
+        firstAidProcedureDao.updatePinnedQuickAccess(procedureId, nextPinned)
+        return nextPinned
+    }
+
+    suspend fun getEmergencyActionForProcedureId(procedureId: String): EmergencyAction? {
+        emergencyTopics.find { it.id == procedureId }?.let { return it }
+        val topicMatch = learningTopics.find { it.id == procedureId }
+        if (topicMatch != null) {
+            return EmergencyAction(
+                id = topicMatch.id,
+                title = topicMatch.title,
+                subtitle = topicMatch.shortDesc,
+                targetGroup = "فراگیران و عموم",
+                priority = if (topicMatch.id in setOf("cpr_topic", "choking_topic", "bleeding_topic")) 1 else 2,
+                criticalNotice = topicMatch.emergencyTips.firstOrNull() ?: topicMatch.donts.firstOrNull() ?: topicMatch.overview,
+                steps = topicMatch.steps.map { "${it.title}: ${it.description}" },
+                hasCprMetronome = topicMatch.id == "cpr_topic",
+                redCrescentTip = topicMatch.emergencyTips.firstOrNull() ?: topicMatch.overview,
+                videoTutorial = topicMatch.videoTutorial,
+                category = topicMatch.category
+            )
+        }
+        val procWithSteps = firstAidProcedureDao.getProcedureWithStepsById(procedureId) ?: return null
+        val proc = procWithSteps.procedure
+        return EmergencyAction(
+            id = proc.id,
+            title = proc.title,
+            subtitle = proc.summary,
+            targetGroup = proc.targetGroup,
+            priority = if (proc.severity == "CRITICAL") 1 else 2,
+            criticalNotice = proc.criticalNotice,
+            steps = procWithSteps.orderedSteps.map { step ->
+                if (step.title.isNotBlank() && !step.title.startsWith("گام ")) {
+                    "${step.title}: ${step.instruction}"
+                } else {
+                    step.instruction
+                }
+            },
+            hasCprMetronome = proc.id.contains("cpr") || proc.id == "em_unresponsive_abnormal_breathing",
+            redCrescentTip = procWithSteps.orderedSteps.lastOrNull { it.cautionNote.isNotBlank() }?.cautionNote
+                ?: proc.criticalNotice,
+            category = proc.categoryId
+        )
+    }
 
     suspend fun saveOfflineArticle(article: FirstAidArticleEntity) {
         firstAidArticleDao.upsertArticle(article)
@@ -2039,11 +2382,14 @@ class FirstAidRepository(private val context: Context) {
             lessonDao.updateAllDownloadStatus(false)
             firstAidArticleDao.updateAllOfflineSaved(false, now)
             emergencyProtocolDao.updateAllSavedStatus(false, now)
+            syncConflictDao.clearResolvedConflicts()
         } catch (e: Exception) {
             Log.w("FirstAidRepository", "Error clearing Room tables during account deletion", e)
         }
+        tokenStorage.clearTokens()
         prefs.edit { clear() }
         _lastOfflineCacheTimestamp.value = 0L
+        _lastSyncStatusMessage.value = "آماده همگام‌سازی"
         _outboxItems.value = emptyList()
         _studentSubmissions.value = emptyList()
         _userProfile.value = UserProfile()
@@ -2099,6 +2445,7 @@ class FirstAidRepository(private val context: Context) {
         val lon = longitude ?: (baseCoord?.longitude ?: 51.3890)
         val centerId = "c_custom_${System.currentTimeMillis()}"
 
+        val now = System.currentTimeMillis()
         val entity = RedCrescentCenterEntity(
             id = centerId,
             province = cleanProvince,
@@ -2111,9 +2458,15 @@ class FirstAidRepository(private val context: Context) {
             longitude = lon,
             emergencyType = emergencyType.ifBlank { "شعبه و پایگاه امداد و نجات هلال احمر" },
             addedByInstructorCode = instructorNationalCode,
-            createdAt = System.currentTimeMillis()
+            createdAt = now,
+            uuid = centerId,
+            syncStatus = SyncStatus.PENDING,
+            operationType = SyncOperation.INSERT,
+            lastModified = now,
+            version = 1
         )
         redCrescentCenterDao.upsertCenter(entity)
+        SyncWorker.enqueueImmediateSync(context)
 
         return Result.success(
             RedCrescentCenter(
@@ -2246,8 +2599,10 @@ class FirstAidRepository(private val context: Context) {
         }
 
         val existing = existingId?.let { emergencySmsTemplateDao.getTemplateById(it) }
+        val now = System.currentTimeMillis()
+        val id = existing?.id ?: "tpl_custom_$now"
         val entity = EmergencySmsTemplateEntity(
-            id = existing?.id ?: "tpl_custom_${System.currentTimeMillis()}",
+            id = id,
             title = cleanTitle,
             category = cleanCategory,
             severity = if (severity == "HIGH") "HIGH" else "CRITICAL",
@@ -2256,14 +2611,22 @@ class FirstAidRepository(private val context: Context) {
             targetNumber = existing?.targetNumber ?: "112",
             isCustom = existing?.isCustom ?: true,
             usageCount = existing?.usageCount ?: 0,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = now,
+            uuid = existing?.uuid ?: id,
+            syncStatus = SyncStatus.PENDING,
+            operationType = if (existing == null) SyncOperation.INSERT else SyncOperation.UPDATE,
+            lastModified = now,
+            serverId = existing?.serverId.orEmpty(),
+            version = (existing?.version ?: 0) + 1
         )
         emergencySmsTemplateDao.upsertTemplate(entity)
+        SyncWorker.enqueueImmediateSync(context)
         return Result.success(entity)
     }
 
     suspend fun deleteSmsTemplate(id: String) {
-        emergencySmsTemplateDao.deleteTemplateById(id)
+        emergencySmsTemplateDao.softDeleteTemplateById(id)
+        SyncWorker.enqueueImmediateSync(context)
     }
 
     suspend fun incrementSmsTemplateUsage(id: String) {
@@ -2343,6 +2706,7 @@ class FirstAidRepository(private val context: Context) {
             if (existingByMobile != null && existingByMobile.nationalCode != current.nationalCode && existingByMobile.nationalCode != cleanNational) {
                 return Result.failure(IllegalArgumentException("این شماره همراه قبلاً توسط کاربر دیگری ثبت شده است."))
             }
+            val now = System.currentTimeMillis()
             try {
                 userAccountDao.upsertUser(
                     RegisteredUserEntity(
@@ -2352,10 +2716,30 @@ class FirstAidRepository(private val context: Context) {
                         birthPlace = cleanBirth,
                         activityProvince = cleanProvince,
                         role = current.role.name,
-                        licenseId = cleanLicense
+                        licenseId = cleanLicense,
+                        syncStatus = SyncStatus.PENDING,
+                        operationType = SyncOperation.UPDATE,
+                        lastModified = now
                     )
                 )
             } catch (_: Exception) {}
+
+            if (isNetworkAvailable() && tokenStorage.hasSession()) {
+                try {
+                    MtDevApiClient.apiService.updateProfile(
+                        UpdateProfileRequestDto(
+                            fullName = cleanName.ifBlank { current.name },
+                            birthPlace = cleanBirth,
+                            activityProvince = cleanProvince,
+                            bloodGroup = bloodGroup.ifBlank { "نامشخص" },
+                            emergencyContact = emergencyContact.trim(),
+                            specialNotes = specialNotes.trim(),
+                            licenseId = cleanLicense.ifBlank { null },
+                            updatedAt = now
+                        )
+                    )
+                } catch (_: Exception) {}
+            }
         }
 
         val updated = current.copy(
@@ -2435,6 +2819,7 @@ class FirstAidRepository(private val context: Context) {
     }
 
     fun logout() {
+        tokenStorage.clearTokens()
         val current = _userProfile.value
         saveUserProfile(current.copy(isLoggedIn = false))
     }
@@ -2571,6 +2956,8 @@ class FirstAidRepository(private val context: Context) {
     }
 
     private suspend fun persistResourceToRoom(resource: ClassResource) {
+        val existing = cachedResourceDao.getResourceById(resource.id)
+        val now = System.currentTimeMillis()
         cachedResourceDao.upsertResource(
             CachedResourceEntity(
                 id = resource.id,
@@ -2590,9 +2977,56 @@ class FirstAidRepository(private val context: Context) {
                 allowDownload = resource.allowDownload,
                 downloadCount = resource.downloadCount,
                 uploadDate = resource.uploadDate,
-                isCachedLocally = resource.localFilePath.isNotBlank()
+                isCachedLocally = resource.localFilePath.isNotBlank(),
+                fileId = existing?.fileId?.ifBlank { resource.id } ?: resource.id,
+                checksumSha256 = existing?.checksumSha256.orEmpty(),
+                uuid = existing?.uuid ?: resource.id,
+                syncStatus = SyncStatus.PENDING,
+                operationType = if (existing == null) SyncOperation.INSERT else SyncOperation.UPDATE,
+                lastModified = now,
+                serverId = existing?.serverId.orEmpty(),
+                version = (existing?.version ?: 0) + 1,
+                isDeleted = false
             )
         )
+        if (isNetworkAvailable() && tokenStorage.hasSession() && resource.localFilePath.isNotBlank()) {
+            val file = File(resource.localFilePath)
+            if (file.exists() && file.length() > 0L) {
+                try {
+                    val metaJson = JSONObject().apply {
+                        put("id", resource.id)
+                        put("title", resource.title)
+                        put("description", resource.description)
+                        put("province", resource.province)
+                        put("scope", resource.scope.name)
+                        put("fileType", resource.fileType)
+                        put("fileName", resource.fileName)
+                        put("fileSize", resource.fileSize)
+                        put("allowDownload", resource.allowDownload)
+                    }.toString()
+                    val metaBody = metaJson.toRequestBody("application/json; charset=utf-8".toMediaTypeOrNull())
+                    val mediaType = (resource.mimeType.ifBlank { "application/octet-stream" }).toMediaTypeOrNull()
+                    val part = MultipartBody.Part.createFormData("file", resource.fileName, file.asRequestBody(mediaType))
+                    val uploadResp = MtDevApiClient.apiService.uploadResource(metaBody, part)
+                    if (uploadResp.isSuccessful && uploadResp.body() != null) {
+                        val dto = uploadResp.body()!!
+                        cachedResourceDao.getResourceById(resource.id)?.let { saved ->
+                            cachedResourceDao.upsertResource(
+                                saved.copy(
+                                    fileRemoteUrl = dto.fileUrl,
+                                    fileId = dto.fileId,
+                                    checksumSha256 = dto.checksumSha256,
+                                    syncStatus = SyncStatus.SYNCED,
+                                    serverId = dto.id,
+                                    version = dto.version
+                                )
+                            )
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+        SyncWorker.enqueueImmediateSync(context)
     }
 
     // Filtered Instructor Exams: Students take exams for their province or nationwide
@@ -2629,6 +3063,8 @@ class FirstAidRepository(private val context: Context) {
     }
 
     private suspend fun persistExamToRoom(exam: InstructorExam) {
+        val existing = cachedExamDao.getExamById(exam.id)
+        val now = System.currentTimeMillis()
         cachedExamDao.upsertExam(
             CachedExamEntity(
                 id = exam.id,
@@ -2642,9 +3078,17 @@ class FirstAidRepository(private val context: Context) {
                 questionsJson = serializeQuestions(exam.questions),
                 isActive = exam.isActive,
                 isPremium = exam.isPremium,
-                priceRials = exam.priceRials
+                priceRials = exam.priceRials,
+                uuid = existing?.uuid ?: exam.id,
+                syncStatus = SyncStatus.PENDING,
+                operationType = if (existing == null) SyncOperation.INSERT else SyncOperation.UPDATE,
+                lastModified = now,
+                serverId = existing?.serverId.orEmpty(),
+                version = (existing?.version ?: 0) + 1,
+                isDeleted = false
             )
         )
+        SyncWorker.enqueueImmediateSync(context)
     }
 
     fun deleteClassResource(resourceId: String) {
@@ -2652,14 +3096,16 @@ class FirstAidRepository(private val context: Context) {
         target?.let { FileStorageHelper.deleteInternalFile(it.localFilePath) }
         _classResources.value = _classResources.value.filter { it.id != resourceId }
         repoScope.launch {
-            cachedResourceDao.deleteResource(resourceId)
+            cachedResourceDao.softDeleteResource(resourceId)
+            SyncWorker.enqueueImmediateSync(context)
         }
     }
 
     fun deleteInstructorExam(examId: String) {
         _instructorExams.value = _instructorExams.value.filter { it.id != examId }
         repoScope.launch {
-            cachedExamDao.deleteExam(examId)
+            cachedExamDao.softDeleteExam(examId)
+            SyncWorker.enqueueImmediateSync(context)
         }
     }
 
@@ -2845,6 +3291,51 @@ class FirstAidRepository(private val context: Context) {
         return syncedCount
     }
 
+    suspend fun performBidirectionalSync(): SyncRunResult {
+        val result = syncEngine.syncNow()
+        loadPersistedInstructorContent()
+        _lastSyncStatusMessage.value = result.message.ifBlank { tokenStorage.getLastSyncStatusMessage() }
+        val current = _userProfile.value
+        val openConflictsCount = syncConflictDao.getOpenConflictsOnce().size
+        saveUserProfile(
+            current.copy(
+                pendingSyncActionsCount = openConflictsCount,
+                isLastSyncSuccessful = result.success
+            )
+        )
+        return result
+    }
+
+    fun observeOpenConflicts(): Flow<List<SyncConflictEntity>> = syncConflictDao.observeOpenConflicts()
+
+    fun observeUserExamAttempts(): Flow<List<ExamAttemptEntity>> {
+        val code = _userProfile.value.nationalCode
+        return if (code.isNotBlank()) {
+            examAttemptDao.observeUserAttempts(code)
+        } else {
+            examAttemptDao.observeAllAttempts()
+        }
+    }
+
+    suspend fun resolveSyncConflict(conflictId: String, keepLocal: Boolean): Boolean {
+        val resolved = syncEngine.resolveConflict(conflictId, keepLocal)
+        if (resolved) {
+            loadPersistedInstructorContent()
+            SyncWorker.enqueueImmediateSync(context)
+        }
+        return resolved
+    }
+
+    suspend fun downloadResourceWithCache(resource: ClassResource): ResourceDownloadResult {
+        val entity = cachedResourceDao.getResourceById(resource.id)
+        val fileId = entity?.fileId?.ifBlank { resource.id } ?: resource.id
+        return fileDownloadManager.downloadOrGetCached(
+            fileId = fileId,
+            resourceId = resource.id,
+            fallbackFileName = resource.fileName.ifBlank { "${resource.title}.pdf" }
+        )
+    }
+
     fun completeOnboarding(name: String, livingArea: LivingArea, bloodGroup: String, contact: String) {
         val current = _userProfile.value
         val updatedBadges = current.unlockedBadgeIds.toMutableSet()
@@ -2975,6 +3466,51 @@ class FirstAidRepository(private val context: Context) {
             )
         )
 
+        val attemptUuid = "att_${UUID.randomUUID()}"
+        val now = System.currentTimeMillis()
+        val answersJsonObj = JSONObject().apply {
+            userAnswers.forEach { (k, v) -> put(k.toString(), v) }
+        }.toString()
+        repoScope.launch {
+            examAttemptDao.upsertAttempt(
+                ExamAttemptEntity(
+                    id = attemptUuid,
+                    examId = quiz.id,
+                    examTitle = quiz.title,
+                    userNationalCode = current.nationalCode,
+                    scorePercentage = scorePercent,
+                    correctCount = correctCount,
+                    totalCount = total,
+                    passed = isPassed,
+                    answersJson = answersJsonObj,
+                    takenOnPlatform = "ANDROID",
+                    completedAt = now,
+                    uuid = attemptUuid,
+                    syncStatus = SyncStatus.PENDING,
+                    operationType = SyncOperation.INSERT,
+                    lastModified = now
+                )
+            )
+            if (isNetworkAvailable() && tokenStorage.hasSession()) {
+                try {
+                    val strAnswers = userAnswers.mapKeys { it.key.toString() }
+                    val resp = MtDevApiClient.apiService.submitQuizAttempt(
+                        quiz.id,
+                        QuizSubmitRequestDto(
+                            attemptUuid = attemptUuid,
+                            answers = strAnswers,
+                            platform = "ANDROID",
+                            completedAt = now
+                        )
+                    )
+                    if (resp.isSuccessful && resp.body() != null) {
+                        examAttemptDao.markSynced(attemptUuid, resp.body()!!.id, resp.body()!!.version)
+                    }
+                } catch (_: Exception) {}
+            }
+            SyncWorker.enqueueImmediateSync(context)
+        }
+
         return QuizSubmissionResult(
             quizId = quiz.id,
             totalQuestions = total,
@@ -3023,6 +3559,31 @@ class FirstAidRepository(private val context: Context) {
                 quizScores = updatedScores
             )
         )
+
+        val attemptUuid = "att_quick_${UUID.randomUUID()}"
+        val now = System.currentTimeMillis()
+        repoScope.launch {
+            examAttemptDao.upsertAttempt(
+                ExamAttemptEntity(
+                    id = attemptUuid,
+                    examId = quizKey,
+                    examTitle = topicTitle,
+                    userNationalCode = current.nationalCode,
+                    scorePercentage = scorePercent,
+                    correctCount = correctCount,
+                    totalCount = totalCount,
+                    passed = scorePercent >= 60,
+                    answersJson = "{}",
+                    takenOnPlatform = "ANDROID",
+                    completedAt = now,
+                    uuid = attemptUuid,
+                    syncStatus = SyncStatus.PENDING,
+                    operationType = SyncOperation.INSERT,
+                    lastModified = now
+                )
+            )
+            SyncWorker.enqueueImmediateSync(context)
+        }
         return earnedPoints
     }
 

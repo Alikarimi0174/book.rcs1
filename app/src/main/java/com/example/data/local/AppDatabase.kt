@@ -15,9 +15,15 @@ import androidx.room.RoomDatabase
         FirstAidArticleEntity::class,
         SavedEmergencyProtocolEntity::class,
         RedCrescentCenterEntity::class,
-        EmergencySmsTemplateEntity::class
+        EmergencySmsTemplateEntity::class,
+        ProcedureCategoryEntity::class,
+        FirstAidProcedureEntity::class,
+        ProcedureStepEntity::class,
+        DownloadedFileEntity::class,
+        ExamAttemptEntity::class,
+        SyncConflictEntity::class
     ],
-    version = 6,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -31,6 +37,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun emergencyProtocolDao(): EmergencyProtocolDao
     abstract fun redCrescentCenterDao(): RedCrescentCenterDao
     abstract fun emergencySmsTemplateDao(): EmergencySmsTemplateDao
+    abstract fun firstAidProcedureDao(): FirstAidProcedureDao
+    abstract fun downloadedFileDao(): DownloadedFileDao
+    abstract fun examAttemptDao(): ExamAttemptDao
+    abstract fun syncConflictDao(): SyncConflictDao
 
     companion object {
         @Volatile

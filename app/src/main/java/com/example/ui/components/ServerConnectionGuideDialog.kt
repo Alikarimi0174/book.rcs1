@@ -117,7 +117,7 @@ fun ServerConnectionGuideDialog(
                                     color = WhitePure
                                 )
                                 Text(
-                                    text = "وبسایت: www.mt-dev.ir",
+                                    text = "وب‌سرویس: mt-dev.ir  •  نسخه وب: app.mt-dev.ir",
                                     fontSize = 11.sp,
                                     color = Color(0xFFCBD5E1),
                                     fontFamily = FontFamily.Monospace
@@ -257,13 +257,13 @@ fun ServerConnectionGuideDialog(
                         border = BorderStroke(1.dp, appColors.borderSubtle)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            EndpointRow(label = "آدرس وبسایت اصلی:", value = "https://www.mt-dev.ir")
-                            EndpointRow(label = "آدرس پایه سرویس‌ها:", value = "https://www.mt-dev.ir/api/")
-                            EndpointRow(label = "سرویس احراز هویت و ثبت‌نام:", value = "POST /api/auth/register")
-                            EndpointRow(label = "سرویس ورود کاربر و مربی:", value = "POST /api/auth/login")
-                            EndpointRow(label = "سرویس دریافت آموزش‌ها و سناریوها:", value = "GET /api/topics/sync")
-                            EndpointRow(label = "سرویس فایل‌ها و ویدئوهای کلاسی:", value = "GET /api/resources/classroom")
-                            EndpointRow(label = "پروتکل ارتباطی:", value = "HTTPS TLS (بدون ترافیک ناامن)")
+                            EndpointRow(label = "نشانی پنل وب یکپارچه (PWA):", value = "https://app.mt-dev.ir")
+                            EndpointRow(label = "نشانی پایه سرویس‌ها و فایل‌ها:", value = "https://mt-dev.ir/api/")
+                            EndpointRow(label = "احراز هویت و نشست یکپارچه (JWT):", value = "POST /api/auth/register , POST /api/auth/login")
+                            EndpointRow(label = "همگام‌سازی دوطرفه (Incremental):", value = "GET /api/sync/pull , POST /api/sync/push")
+                            EndpointRow(label = "آزمون‌ها و کارنامه مشترک:", value = "GET /api/quizzes/{id} , POST /api/quizzes/{id}/submit")
+                            EndpointRow(label = "مدیریت فایل‌های آموزشی و چک‌سام:", value = "GET /api/files/{id}/metadata , /api/files/{id}/download")
+                            EndpointRow(label = "پروتکل ارتباطی:", value = "HTTPS TLS + Android Keystore JWT")
                         }
                     }
 
@@ -271,7 +271,7 @@ fun ServerConnectionGuideDialog(
 
                     // 3. Online Data & Offline Room Cache
                     Text(
-                        text = "۲. فراخوانی آنلاین داده‌ها با لایه کش آفلاین (Room Database):",
+                        text = "۲. همگام‌سازی دوطرفه و لایه کش آفلاین (Room Database):",
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                         color = appColors.textPrimary
@@ -287,8 +287,8 @@ fun ServerConnectionGuideDialog(
                         Column(modifier = Modifier.padding(12.dp)) {
                             FeaturePoint(
                                 icon = Icons.Default.Cloud,
-                                title = "فراخوانی آنلاین سرور",
-                                desc = "تمام محتوای متنی، عکس‌ها، ویدیوهای آموزشی و فایل‌های PDF مربیان مستقیماً از وبسایت www.mt-dev.ir فراخوانی می‌شوند."
+                                title = "یکپارچگی کامل اپلیکیشن و وبسایت",
+                                desc = "تمامی دوره‌ها، جزوات، آزمون‌ها و کارنامه‌های ثبت‌شده در اپلیکیشن اندروید و وبسایت app.mt-dev.ir از طریق سرور مرکزی mt-dev.ir به صورت دوطرفه همگام می‌شوند."
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             FeaturePoint(

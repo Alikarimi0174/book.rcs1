@@ -187,11 +187,14 @@ fun MainApp(
     val emergencyOnlySaved by viewModel.emergencyOnlySaved.collectAsStateWithLifecycle()
     val savedProtocolIds by viewModel.savedProtocolIds.collectAsStateWithLifecycle()
     val filteredEmergencyTopics by viewModel.filteredEmergencyTopics.collectAsStateWithLifecycle()
+    val emergencyStepHits by viewModel.emergencyStepHits.collectAsStateWithLifecycle()
     val learningSearchQuery by viewModel.learningSearchQuery.collectAsStateWithLifecycle()
     val learningCategoryFilter by viewModel.learningCategoryFilter.collectAsStateWithLifecycle()
     val learningOnlySaved by viewModel.learningOnlySaved.collectAsStateWithLifecycle()
     val filteredLearningTopics by viewModel.filteredLearningTopics.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
+    val lastSyncStatusMessage by viewModel.lastSyncStatusMessage.collectAsStateWithLifecycle()
+    val openSyncConflicts by viewModel.openSyncConflicts.collectAsStateWithLifecycle()
     val offlineCacheStatus by viewModel.offlineCacheStatus.collectAsStateWithLifecycle()
     val syncMessage by viewModel.syncMessage.collectAsStateWithLifecycle()
     val isCprActive by viewModel.isCprRhythmActive.collectAsStateWithLifecycle()
@@ -617,7 +620,9 @@ fun MainApp(
                         navController.navigate(AppNavRoutes.FIRST_AID_CATEGORIES) {
                             launchSingleTop = true
                         }
-                    }
+                    },
+                    procedureStepHits = emergencyStepHits,
+                    onSelectProcedureId = { procedureId -> viewModel.openProcedureById(procedureId) }
                 )
             }
 
@@ -757,6 +762,11 @@ fun MainApp(
                     onOpenAboutApp = { showAboutAppDialog = true },
                     onDeleteAccountData = { viewModel.deleteAccountAndLocalData() },
                     onLogout = { viewModel.logout() },
+                    syncStatusMessage = lastSyncStatusMessage,
+                    isSyncing = isSyncing,
+                    openSyncConflicts = openSyncConflicts,
+                    onTriggerBidirectionalSync = { viewModel.syncProgress() },
+                    onResolveSyncConflict = { id, keepLocal -> viewModel.resolveSyncConflict(id, keepLocal) },
                     modifier = Modifier.fillMaxSize()
                 )
             }

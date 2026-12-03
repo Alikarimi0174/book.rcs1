@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.EmergencySmsTemplateEntity
+import com.example.data.local.SearchableStepResult
 import com.example.model.EmergencyAction
 import com.example.model.EmergencyOutboxItem
 import com.example.model.RedCrescentCenter
@@ -134,6 +135,8 @@ fun HelpTab(
     onOpenSmsTemplates: () -> Unit = {},
     onQuickSendSmsTemplate: (EmergencySmsTemplateEntity) -> Unit = {},
     onOpenCategories: () -> Unit = {},
+    procedureStepHits: List<SearchableStepResult> = emptyList(),
+    onSelectProcedureId: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val appColors = MaterialTheme.appColors
@@ -427,6 +430,31 @@ fun HelpTab(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                if (searchQuery.isNotBlank() && procedureStepHits.isNotEmpty()) {
+                    Text(
+                        text = "گام‌های فوری منطبق با جستجو (${procedureStepHits.size} مورد)",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = appColors.redText,
+                        modifier = Modifier.testTag("emergency_step_hits_header")
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("emergency_step_hits_row")
+                    ) {
+                        items(procedureStepHits, key = { it.step.id }) { hit ->
+                            QuickEmergencyStepHitCard(
+                                hit = hit,
+                                onClick = { onSelectProcedureId(hit.step.procedureId) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
+
                 Text(
                     text = "سناریوهای اضطراری ذخیره شده (${filtered.size} مورد)",
                     fontSize = 17.sp,
@@ -498,6 +526,96 @@ fun HelpTab(
             EmergencyCoachmarkDialog(
                 onDismiss = onDismissCoachmark,
                 onNext = onDismissCoachmark
+            )
+        }
+    }
+}
+
+@Composable
+fun QuickEmergencyStepHitCard(
+    hit: SearchableStepResult,
+    onClick: () -> Unit
+) {
+    val appColors = MaterialTheme.appColors
+    Card(
+        modifier = Modifier
+            .width(248.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag("emergency_step_hit_${hit.step.id}"),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = appColors.cardSurface),
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = if (hit.step.isCriticalStep || hit.severity == "CRITICAL") {
+                RedPrimary.copy(alpha = 0.45f)
+            } else {
+                appColors.borderSubtle
+            }
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = appColors.redSoftContainer
+                ) {
+                    Text(
+                        text = "گام ${hit.step.stepOrder}",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = appColors.redText,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+                if (hit.step.isCriticalStep || hit.severity == "CRITICAL") {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = RedPrimary
+                    ) {
+                        Text(
+                            text = "اقدام فوری",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = WhitePure,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                text = hit.step.title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = appColors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = hit.step.instruction,
+                fontSize = 11.sp,
+                color = appColors.textSecondary,
+                lineHeight = 16.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${hit.procedureTitle} • ${hit.categoryTitle}",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                color = appColors.textAccentNavy,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

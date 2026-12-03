@@ -1,0 +1,14 @@
+{
+  "name": "hilal-ahmar-mtdev-backend",
+  "version": "2.0.0",
+  "description": "Unified REST API, Sync Engine, and Resource Hosting backend for mt-dev.ir and app.mt-dev.ir",
+  "type": "module",
+  "main": "src/server.mjs",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test tests/api.test.mjs"
+  }
+}

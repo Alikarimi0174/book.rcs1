@@ -66,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.SyncConflictEntity
 import com.example.model.OfflineCacheStatus
 import com.example.model.ThemeMode
 import com.example.model.UserProfile
@@ -95,6 +96,11 @@ fun SettingsTab(
     onOpenAboutApp: () -> Unit = {},
     onDeleteAccountData: () -> Unit = {},
     onLogout: () -> Unit = {},
+    syncStatusMessage: String = "",
+    isSyncing: Boolean = false,
+    openSyncConflicts: List<SyncConflictEntity> = emptyList(),
+    onTriggerBidirectionalSync: () -> Unit = {},
+    onResolveSyncConflict: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val appColors = MaterialTheme.appColors
@@ -152,6 +158,16 @@ fun SettingsTab(
                 cacheStatus = offlineCacheStatus,
                 onDownloadAll = onDownloadAllOfflineCache,
                 onClearCache = onClearOfflineCache
+            )
+        }
+
+        item {
+            SyncAndConflictCard(
+                syncStatusMessage = syncStatusMessage,
+                isSyncing = isSyncing,
+                openConflicts = openSyncConflicts,
+                onTriggerSync = onTriggerBidirectionalSync,
+                onResolveConflict = onResolveSyncConflict
             )
         }
 
@@ -690,11 +706,42 @@ private fun LegalAndPrivacyCard(
             SettingsMenuActionRow(
                 icon = Icons.Default.Info,
                 iconTint = appColors.textAccentNavy,
-                title = "درباره برنامه و توسعه‌دهنده",
-                subtitle = "معرفی نسخه مستقل آموزشی و راه‌های پشتیبانی",
+                title = "درباره برنامه و سازنده",
+                subtitle = "سازنده: علی اکبر کریمی • ایمیل و شماره پشتیبانی",
                 onClick = onOpenAboutApp,
                 testTag = "settings_about_app_btn"
             )
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = appColors.cardSurface,
+                border = BorderStroke(1.dp, appColors.borderSubtle),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_creator_info_box")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = "سازنده و توسعه‌دهنده: علی اکبر کریمی",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = appColors.textAccentNavy
+                    )
+                    Text(
+                        text = "ایمیل: alikarimi0174@gmail.com",
+                        fontSize = 11.sp,
+                        color = appColors.textSecondary
+                    )
+                    Text(
+                        text = "شماره تماس: 09016348994",
+                        fontSize = 11.sp,
+                        color = appColors.textSecondary
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(4.dp))
 
@@ -871,8 +918,8 @@ private fun AccountAndRoleSettingsCard(
                     Icon(Icons.Default.Cloud, contentDescription = null, tint = appColors.redText, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("راهنمای اتصال به سرور www.mt-dev.ir", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = appColors.textPrimary)
-                        Text("تست پینگ، وضعیت API و کش آفلاین Room", fontSize = 10.sp, color = appColors.textMuted)
+                        Text("راهنمای اتصال به سرور mt-dev.ir و وب‌اپلیکیشن app.mt-dev.ir", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = appColors.textPrimary)
+                        Text("تست پینگ، وضعیت API، همگام‌سازی دوطرفه و کش آفلاین Room", fontSize = 10.sp, color = appColors.textMuted)
                     }
                     Icon(Icons.Default.Language, contentDescription = null, tint = appColors.textMuted, modifier = Modifier.size(16.dp))
                 }
@@ -885,6 +932,156 @@ private fun AccountAndRoleSettingsCard(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("logout_button")
             ) {
                 Text(text = "خروج از حساب / تغییر کاربر و مربی", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncAndConflictCard(
+    syncStatusMessage: String,
+    isSyncing: Boolean,
+    openConflicts: List<SyncConflictEntity>,
+    onTriggerSync: () -> Unit,
+    onResolveConflict: (String, Boolean) -> Unit
+) {
+    val appColors = MaterialTheme.appColors
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("sync_and_conflict_card"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = appColors.cardSurfaceElevated),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (openConflicts.isNotEmpty()) RedPrimary.copy(alpha = 0.6f) else appColors.borderSubtle
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CloudDone,
+                        contentDescription = null,
+                        tint = if (openConflicts.isEmpty()) appColors.success else RedPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "همگام‌سازی دوطرفه (mt-dev.ir / app.mt-dev.ir)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = appColors.textPrimary
+                        )
+                        Text(
+                            text = syncStatusMessage.ifBlank { "آماده همگام‌سازی دوره‌ها، آزمون‌ها و منابع کلاسی" },
+                            fontSize = 11.sp,
+                            color = appColors.textMuted
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = onTriggerSync,
+                enabled = !isSyncing,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("trigger_bidirectional_sync_btn")
+            ) {
+                if (isSyncing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = WhitePure
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("در حال همگام‌سازی دوطرفه...", fontSize = 12.sp, color = WhitePure)
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = null,
+                        tint = WhitePure,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("همگام‌سازی فوری با سرور و نسخه وب", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = WhitePure)
+                }
+            }
+
+            if (openConflicts.isNotEmpty()) {
+                HorizontalDivider(color = appColors.borderSubtle)
+                Text(
+                    text = "تداخل‌های همگام‌سازی نیازمند تصمیم (${openConflicts.size} مورد):",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = appColors.redText
+                )
+                openConflicts.forEach { conflict ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = appColors.cardSurface,
+                        border = BorderStroke(1.dp, appColors.redBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sync_conflict_item_${conflict.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "${conflict.entityType}: ${conflict.title}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = appColors.textPrimary
+                            )
+                            Text(
+                                text = "این مورد هم روی دستگاه و هم در سامانه وب تغییر یافته است. کدام نسخه حفظ شود؟",
+                                fontSize = 11.sp,
+                                color = appColors.textMuted
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { onResolveConflict(conflict.id, true) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RedPrimary),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                                ) {
+                                    Text("نسخه دستگاه من", fontSize = 11.sp, color = WhitePure)
+                                }
+                                OutlinedButton(
+                                    onClick = { onResolveConflict(conflict.id, false) },
+                                    border = BorderStroke(1.dp, appColors.borderStrong),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                                ) {
+                                    Text("نسخه سرور", fontSize = 11.sp, color = appColors.textPrimary)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

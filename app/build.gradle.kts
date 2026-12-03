@@ -126,12 +126,14 @@ dependencies {
   implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)
+  implementation(libs.androidx.work.runtime.ktx)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.robolectric)
+  testImplementation(libs.androidx.work.testing)
   androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)
@@ -141,4 +143,39 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
+}
+
+// Guard against upstream KSP 2.3.5 race where BinaryFileTypeDecompilers posts a UI-thread
+// callback after CoreApplicationEnvironment disposes ApplicationManager in headless Gradle builds.
+class KspAwtExceptionGuardAction : Action<Task> {
+  override fun execute(task: Task) {
+    val guardKey = "firstaid.ksp.awt.guard.installed"
+    if (System.getProperty(guardKey) != "true") {
+      System.setProperty(guardKey, "true")
+      val previous = Thread.getDefaultUncaughtExceptionHandler()
+      Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+        val isBenignKspAwtNpe =
+          thread.name.startsWith("AWT-EventQueue") &&
+            throwable is NullPointerException &&
+            throwable.stackTrace.any {
+              it.className == "ksp.com.intellij.openapi.fileTypes.BinaryFileTypeDecompilers" ||
+                it.className == "ksp.com.intellij.openapi.fileEditor.FileDocumentManager"
+            }
+        if (!isBenignKspAwtNpe) {
+          if (previous != null) {
+            previous.uncaughtException(thread, throwable)
+          } else {
+            System.err.print("Exception in thread \"${thread.name}\" ")
+            throwable.printStackTrace(System.err)
+          }
+        }
+      }
+    }
+  }
+}
+
+tasks.configureEach {
+  if (name.startsWith("ksp") && name.endsWith("Kotlin")) {
+    doFirst(KspAwtExceptionGuardAction())
+  }
 }

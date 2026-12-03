@@ -1,0 +1,24 @@
+# تنظیمات وب‌سرور Apache / LiteSpeed در cPanel برای زیردامنه app.mt-dev.ir
+Options -Indexes
+RewriteEngine On
+
+# ۱. هدایت اجباری تمام درخواست‌ها به HTTPS
+RewriteCond %{HTTPS} !=on
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+# ۲. معرفی صحیح MIME Type برای PWA و ماژول‌های جاوااسکریپت
+AddType application/manifest+json .webmanifest
+AddType application/javascript .js .mjs
+AddType image/svg+xml .svg
+
+# ۳. عدم کش شدن Service Worker و Manifest تا نسخه‌های جدید فوری دریافت شوند
+<FilesMatch "^(sw\.js|manifest\.webmanifest)$">
+  Header set Cache-Control "no-cache, no-store, must-revalidate"
+  Header set Pragma "no-cache"
+  Header set Expires "0"
+</FilesMatch>
+
+# ۴. ارسال درخواست‌های غیرفایل به index.html (SPA Fallback)
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ /index.html [L]

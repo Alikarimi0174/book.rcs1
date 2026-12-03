@@ -41,8 +41,12 @@ import com.example.data.FirstAidRepository
 import com.example.data.local.AppDatabase
 import com.example.data.local.EmergencySmsTemplateEntity
 import com.example.data.local.FirstAidArticleEntity
+import com.example.data.local.FirstAidProcedureEntity
+import com.example.data.local.ProcedureCategoryEntity
+import com.example.data.local.ProcedureStepEntity
 import com.example.data.local.RedCrescentCenterEntity
 import com.example.data.local.SavedEmergencyProtocolEntity
+import com.example.data.local.SearchableStepResult
 import com.example.model.LivingArea
 import com.example.model.OfflineCacheStatus
 import com.example.model.RedCrescentCenter
@@ -1167,6 +1171,199 @@ class NavigationAndRoomRobolectricTest {
         } finally {
             repository.database.clearAllTables()
         }
+    }
+
+    @Test
+    fun `firstAidProcedureDao stores categories procedures and steps searches step text and cascades delete`() = runBlocking {
+        val dao = inMemoryDb.firstAidProcedureDao()
+
+        val airwayCategory = ProcedureCategoryEntity(
+            id = "cat_airway_test",
+            title = "انسداد تنفسی",
+            description = "باز کردن راه هوایی در شرایط بحرانی",
+            iconName = "choking",
+            priorityOrder = 1,
+            isEmergencyCritical = true
+        )
+        val bleedingCategory = ProcedureCategoryEntity(
+            id = "cat_bleeding_test",
+            title = "تروما و خونریزی",
+            description = "مهار خونریزی شدید",
+            iconName = "bleeding",
+            priorityOrder = 2,
+            isEmergencyCritical = true
+        )
+
+        val chokingProc = FirstAidProcedureEntity(
+            id = "proc_choking_test",
+            categoryId = "cat_airway_test",
+            title = "خفگی بزرگسالان",
+            summary = "رفع انسداد جسم خارجی",
+            criticalNotice = "در صورت عدم توانایی سرفه فوری اقدام کنید",
+            targetGroup = "بزرگسالان",
+            severity = "CRITICAL",
+            emergencyNumber = "112",
+            keywords = "choking airway heimlich",
+            isPinnedQuickAccess = true
+        )
+        val bleedingProc = FirstAidProcedureEntity(
+            id = "proc_bleeding_test",
+            categoryId = "cat_bleeding_test",
+            title = "خونریزی شریانی",
+            summary = "پانسمان فشاری و شریان‌بند",
+            criticalNotice = "جسم فرورفته را خارج نکنید",
+            targetGroup = "همه سنین",
+            severity = "HIGH",
+            emergencyNumber = "115",
+            keywords = "bleeding tourniquet",
+            isPinnedQuickAccess = false
+        )
+
+        // Insert steps out of order to verify orderedSteps sorting and unique stepOrder
+        val steps = listOf(
+            ProcedureStepEntity(
+                id = "step_choking_2",
+                procedureId = "proc_choking_test",
+                stepOrder = 2,
+                title = "مانور هایملیک",
+                instruction = "۵ فشار سریع شکمی بالای ناف و زیر جناغ وارد کنید.",
+                cautionNote = "در نوزادان زیر یک سال انجام نشود",
+                isCriticalStep = true
+            ),
+            ProcedureStepEntity(
+                id = "step_choking_1",
+                procedureId = "proc_choking_test",
+                stepOrder = 1,
+                title = "۵ ضربه بین کتف",
+                instruction = "مصدوم را به جلو خم کرده و با پاشنه دست ضربه بزنید.",
+                isCriticalStep = false
+            ),
+            ProcedureStepEntity(
+                id = "step_bleeding_1",
+                procedureId = "proc_bleeding_test",
+                stepOrder = 1,
+                title = "بستن تورنیکه",
+                instruction = "تورنیکه را ۵ تا ۷ سانتی‌متر بالاتر از زخم محکم کنید.",
+                cautionNote = "ساعت بستن شریان‌بند را ثبت کنید",
+                isCriticalStep = true
+            )
+        )
+
+        dao.replaceProcedureCatalog(
+            categories = listOf(bleedingCategory, airwayCategory),
+            procedures = listOf(chokingProc, bleedingProc),
+            steps = steps
+        )
+
+        assertEquals(2, dao.getCategoryCount())
+        assertEquals(2, dao.getProcedureCount())
+        assertEquals(3, dao.getStepCount())
+
+        // Categories ordered by priorityOrder
+        val orderedCats = dao.observeCategoriesWithProcedures().first()
+        assertEquals(listOf("cat_airway_test", "cat_bleeding_test"), orderedCats.map { it.category.id })
+
+        // ProcedureWithSteps orders child steps by stepOrder ascending
+        val loadedChoking = dao.getProcedureWithStepsById("proc_choking_test")
+        assertEquals(listOf(1, 2), loadedChoking?.orderedSteps?.map { it.stepOrder })
+
+        // Search inside child step instruction/cautionNote surfaces parent procedure
+        val childStepMatch = dao.searchProceduresWithSteps(query = "شریان‌بند").first()
+        assertEquals(listOf("proc_bleeding_test"), childStepMatch.map { it.procedure.id })
+
+        // onlyPinned filter returns only pinned quick-access procedures
+        val pinnedOnly = dao.searchProceduresWithSteps(query = "", onlyPinned = true).first()
+        assertEquals(listOf("proc_choking_test"), pinnedOnly.map { it.procedure.id })
+
+        // searchEmergencySteps returns joined SearchableStepResult
+        val stepHits = dao.searchEmergencySteps(query = "هایملیک", categoryId = "cat_airway_test").first()
+        assertEquals(1, stepHits.size)
+        assertEquals("خفگی بزرگسالان", stepHits.first().procedureTitle)
+        assertEquals("انسداد تنفسی", stepHits.first().categoryTitle)
+        assertEquals("112", stepHits.first().emergencyNumber)
+
+        // Foreign key CASCADE delete on category removes child procedures and steps
+        dao.deleteCategoryById("cat_airway_test")
+        assertEquals(1, dao.getCategoryCount())
+        assertEquals(1, dao.getProcedureCount())
+        assertEquals(1, dao.getStepCount())
+        assertNull(dao.getProcedureWithStepsById("proc_choking_test"))
+    }
+
+    @Test
+    fun `repository seeds procedure catalog searches emergency steps and toggles pinned status`() = runBlocking(Dispatchers.IO) {
+        val repository = FirstAidRepository(context)
+        try {
+            delay(150)
+            repository.database.clearAllTables()
+            repository.seedLocalDatabaseIfEmpty()
+
+            val categories = repository.observeProcedureCategories().first()
+            assertTrue("Procedure categories should be seeded", categories.size >= 8)
+
+            val stepHits = repository.searchEmergencySteps("تورنیکه").first()
+            assertTrue("Step-level search should find tourniquet instructions", stepHits.isNotEmpty())
+            val bleedingHit = stepHits.first { it.step.procedureId == "em_severe_bleeding" }
+            assertEquals("CRITICAL", bleedingHit.severity)
+
+            val resolvedAction = repository.getEmergencyActionForProcedureId("burns_topic")
+            assertTrue("Topic procedure ID should resolve cleanly to EmergencyAction", resolvedAction != null)
+            assertTrue(resolvedAction!!.steps.isNotEmpty())
+
+            val wasPinned = repository.searchProceduresWithSteps(
+                query = "",
+                onlyPinned = true
+            ).first().any { it.procedure.id == "em_fracture" }
+            val nowPinned = repository.toggleProcedurePinned("em_fracture")
+            assertEquals(!wasPinned, nowPinned)
+        } finally {
+            repository.database.clearAllTables()
+        }
+    }
+
+    @Test
+    fun `helpTab displays matching emergency step hits during search and triggers selection`() {
+        var openedProcedureId: String? = null
+        val stepHit = SearchableStepResult(
+            step = ProcedureStepEntity(
+                id = "em_choking_step_3",
+                procedureId = "em_choking",
+                stepOrder = 3,
+                title = "۵ فشار شکمی (مانور هایملیک)",
+                instruction = "مشت را بالای ناف و زیر جناغ سینه بگذارید و ۵ بار سریع به داخل و بالا بکشید.",
+                cautionNote = "در نوزادان انجام نشود",
+                isCriticalStep = true
+            ),
+            procedureTitle = "خفگی‌ها (انسداد راه هوایی)",
+            categoryId = "cat_airway",
+            categoryTitle = "انسداد تنفسی",
+            severity = "CRITICAL",
+            emergencyNumber = "112"
+        )
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MyApplicationTheme(darkTheme = false) {
+                    HelpTab(
+                        emergencyTopics = emptyList(),
+                        showCoachmark = false,
+                        searchQuery = "هایملیک",
+                        onSearchChange = {},
+                        onDismissCoachmark = {},
+                        onSelectEmergency = {},
+                        onDialEmergency = {},
+                        procedureStepHits = listOf(stepHit),
+                        onSelectProcedureId = { procId -> openedProcedureId = procId }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("emergency_step_hits_header").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("emergency_step_hits_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("emergency_step_hit_em_choking_step_3").performClick()
+        assertEquals("em_choking", openedProcedureId)
     }
 
     private fun currentRouteIsLearning(navController: NavHostController): Boolean {

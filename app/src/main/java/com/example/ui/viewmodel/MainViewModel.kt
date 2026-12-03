@@ -16,7 +16,13 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.FirstAidRepository
 import com.example.data.GeminiSearchService
 import com.example.data.local.EmergencySmsTemplateEntity
+import com.example.data.local.ExamAttemptEntity
 import com.example.data.local.FirstAidArticleEntity
+import com.example.data.local.ProcedureCategoryEntity
+import com.example.data.local.ProcedureWithSteps
+import com.example.data.local.SearchableStepResult
+import com.example.data.local.SyncConflictEntity
+import com.example.data.sync.SyncWorker
 import com.example.model.Badge
 import com.example.model.ClassResource
 import com.example.model.EmergencyAction
@@ -54,6 +60,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -168,6 +175,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.searchRoomEmergencyScenarios(query, cat, onlySaved)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), repository.emergencyTopics)
 
+    val procedureCategories: StateFlow<List<ProcedureCategoryEntity>> =
+        repository.observeProcedureCategories()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val searchableProceduresWithSteps: StateFlow<List<ProcedureWithSteps>> =
+        combine(_searchQuery, _emergencyCategoryFilter, _emergencyOnlySaved) { query, cat, onlyPinned ->
+            Triple(query, repository.mapCategoryLabelToProcedureCategoryId(cat), onlyPinned)
+        }.flatMapLatest { (query, catId, onlyPinned) ->
+            repository.searchProceduresWithSteps(query, catId, onlyPinned)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val emergencyStepHits: StateFlow<List<SearchableStepResult>> =
+        combine(_searchQuery, _emergencyCategoryFilter) { query, cat ->
+            query.trim() to repository.mapCategoryLabelToProcedureCategoryId(cat)
+        }.flatMapLatest { (query, catId) ->
+            if (query.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                repository.searchEmergencySteps(query, catId).map { it.take(10) }
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _learningSearchQuery = MutableStateFlow("")
     val learningSearchQuery: StateFlow<String> = _learningSearchQuery.asStateFlow()
 
@@ -214,6 +245,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _syncMessage = MutableStateFlow<String?>(null)
     val syncMessage: StateFlow<String?> = _syncMessage.asStateFlow()
+
+    val lastSyncStatusMessage: StateFlow<String> = repository.lastSyncStatusMessage
+
+    val openSyncConflicts: StateFlow<List<SyncConflictEntity>> =
+        repository.observeOpenConflicts()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val examAttempts: StateFlow<List<ExamAttemptEntity>> =
+        repository.observeUserExamAttempts()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // CPR Metronome (110 BPM rhythm)
     private val _isCprRhythmActive = MutableStateFlow(false)
@@ -317,6 +358,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             override fun onAvailable(network: Network) {
                 super.onAvailable(network)
                 processQueuedOutboxItems()
+                SyncWorker.enqueueImmediateSync(getApplication(), replaceExisting = false)
             }
         }
         networkCallback = callback
@@ -379,6 +421,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "پروتکل اضطراری برای دسترسی آفلاین در پایگاه داده ذخیره شد."
             } else {
                 "پروتکل از فهرست ذخیره‌شده‌ها خارج شد."
+            }
+        }
+    }
+
+    fun openProcedureById(procedureId: String) {
+        emergencyTopics.find { it.id == procedureId }?.let {
+            _selectedEmergency.value = it
+            return
+        }
+        viewModelScope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                repository.getEmergencyActionForProcedureId(procedureId)
+            }
+            if (resolved != null) {
+                _selectedEmergency.value = resolved
+            }
+        }
+    }
+
+    fun toggleProcedurePinned(procedureId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pinned = repository.toggleProcedurePinned(procedureId)
+            _syncMessage.value = if (pinned) {
+                "رویه کمک‌های اولیه برای دسترسی سریع اضطراری سنجاق شد."
+            } else {
+                "سنجاق دسترسی سریع رویه برداشته شد."
             }
         }
     }
@@ -613,8 +681,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
+            val resolvedResource = withContext(Dispatchers.IO) {
+                if (resource.localFilePath.isBlank() && resource.remoteUrl.isNotBlank()) {
+                    val dl = repository.downloadResourceWithCache(resource)
+                    if (dl.success && dl.localFilePath.isNotBlank()) {
+                        resource.copy(localFilePath = dl.localFilePath)
+                    } else {
+                        resource
+                    }
+                } else {
+                    resource
+                }
+            }
             val result = withContext(Dispatchers.IO) {
-                FileStorageHelper.saveResourceToDeviceDownloads(context, resource)
+                FileStorageHelper.saveResourceToDeviceDownloads(context, resolvedResource)
             }
             if (result.success) {
                 repository.incrementResourceDownloadCount(resource.id)
@@ -725,15 +805,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncProgress() {
+        if (_isSyncing.value) return
         viewModelScope.launch {
             _isSyncing.value = true
-            delay(1200)
-            val synced = repository.syncOfflineProgress()
+            val syncedLocalCount = repository.syncOfflineProgress()
+            val syncResult = withContext(Dispatchers.IO) {
+                repository.performBidirectionalSync()
+            }
             _isSyncing.value = false
-            _syncMessage.value = if (synced > 0) {
-                "همگام‌سازی موفق! $synced فعالیت آفلاین ثبت و بروزرسانی شد."
-            } else {
-                "همه اطلاعات و امتیازات شما با سرور هماهنگ است."
+            _syncMessage.value = when {
+                syncResult.conflictCount > 0 ->
+                    "همگام‌سازی انجام شد؛ ${syncResult.conflictCount} مورد تداخل برای بررسی مربی در تنظیمات ثبت شد."
+                syncResult.success ->
+                    syncResult.message.ifBlank { "همه اطلاعات با سرور mt-dev.ir همگام‌سازی شد." }
+                syncedLocalCount > 0 ->
+                    "پیشرفت محلی ذخیره شد؛ همگام‌سازی با سرور mt-dev.ir در اتصال بعدی انجام می‌شود."
+                else ->
+                    syncResult.message.ifBlank { "حالت آفلاین فعال است؛ داده‌ها در پایگاه داده محلی Room امن هستند." }
+            }
+        }
+    }
+
+    fun resolveSyncConflict(conflictId: String, keepLocal: Boolean) {
+        viewModelScope.launch {
+            val resolved = withContext(Dispatchers.IO) {
+                repository.resolveSyncConflict(conflictId, keepLocal)
+            }
+            if (resolved) {
+                _syncMessage.value = if (keepLocal) {
+                    "نسخه دستگاه شما انتخاب و برای ارسال به سرور آماده شد."
+                } else {
+                    "نسخه سرور mt-dev.ir روی دستگاه اعمال گردید."
+                }
             }
         }
     }
