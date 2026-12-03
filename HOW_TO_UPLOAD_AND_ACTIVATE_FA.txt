@@ -7,16 +7,24 @@
 
 بخش ۱: نقشه دقیق فایل‌ها و مسیرهای آماده در پروژه
 --------------------------------------------------------------------------------
-۱) بخش بک‌اند (برای نصب روی دامنه اصلی mt-dev.ir):
+۱) بخش بک‌اند Node.js (برای هاست دارای Node.js یا اجرا روی ویندوز):
    - backend/package.json               -> شناسنامه پروژه Node.js و اسکریپت اجرا
-   - backend/src/server.mjs             -> فایل اصلی راه‌اندازی سرویس API و همگام‌سازی
+   - backend/server.js                  -> فایل اصلی راه‌اندازی سرویس Express API و همگام‌سازی
+   - backend/setup_windows.bat          -> نصب خودکار وابستگی‌ها و ساخت .env روی ویندوز
+   - backend/start_windows.bat          -> اجرای یک‌کلیکی سرور Node.js روی ویندوز
    - backend/src/db.mjs                 -> ساختار پایگاه‌داده و داده‌های اولیه هلال احمر
    - backend/src/auth.mjs               -> احراز هویت JWT، رمزنگاری scrypt و اعتبارسنجی کدملی
    - backend/src/openapi.mjs            -> مستندات استاندارد OpenAPI 3.0 (/api/openapi.json)
-   - backend/sql/schema.mysql.sql       -> فایل ساخت جداول MySQL / MariaDB برای phpMyAdmin
-   - backend/.env.example               -> نمونه متغیرهای محیطی (کپی به .env در هاست)
+   - backend/sql/cpanel_init_and_seed.sql -> اسکریپت ساخت جداول MySQL + داده‌های اولیه برای phpMyAdmin
+   - backend/.env.example               -> نمونه متغیرهای محیطی (کپی به .env)
    - backend/.htaccess.example          -> نمونه تنظیم هدایت /api در Apache/cPanel
    - backend/tests/api.test.mjs         -> تست خودکار تمام اندپوینت‌های سرور
+
+۱-ب) بخش بک‌اند PHP 8 + MySQL (پیشنهادی برای هاست cPanel فاقد Setup Node.js App):
+   - php-api/index.php                  -> پیاده‌سازی کامل تمام اندپوینت‌های API روی PHP + MySQL
+   - php-api/config.example.php         -> تنظیمات اتصال دیتابیس MySQL و کلیدهای JWT (کپی به config.php)
+   - php-api/.htaccess                  -> حفظ هدر Authorization و هدایت خودکار /api/* به index.php
+   - php-api/lib/                       -> ماژول‌های bootstrap.php، mappers.php و sync_handlers.php
 
 ۲) بخش وب‌اپلیکیشن PWA (برای بارگذاری روی زیردامنه app.mt-dev.ir):
    - web-app/index.html                 -> صفحه اصلی راست‌به‌چپ فارسی
@@ -56,15 +64,14 @@
 
 گام ۱: فعال‌سازی SSL و ساخت زیردامنه app.mt-dev.ir
   1. وارد کنترل‌پنل cPanel هاست شوید.
-  2. به بخش Domains بروید و زیردامنه زیر را ایجاد کنید:
-     - Domain: app.mt-dev.ir
-     - Document Root: /home/<نام_کاربری_هاست>/public_html/app.mt-dev.ir
+  2. به بخش Domains بروید و زیردامنه زیر را ایجاد کنید (در cPanel جدید مستقیماً در /home/mtdir ساخته می‌شود):
+     - Domain:        app.mt-dev.ir
+     - Document Root: /home/mtdir/app.mt-dev.ir
   3. وارد بخش "SSL/TLS Status" شوید و روی "Run AutoSSL" بزنید تا برای هر دو دامنه
      mt-dev.ir و app.mt-dev.ir گواهینامه سبز HTTPS صادر شود.
 
 گام ۲: بارگذاری فایل‌های وب‌اپلیکیشن روی app.mt-dev.ir
-  1. وارد "File Manager" شوید و به پوشه Document Root زیردامنه app.mt-dev.ir بروید
-     (/home/<نام_کاربری_هاست>/public_html/app.mt-dev.ir).
+  1. وارد "File Manager" شوید و به پوشه /home/mtdir/app.mt-dev.ir بروید.
   2. تمام فایل‌های داخل پوشه web-app/ را در این مسیر آپلود کنید:
      - index.html
      - styles.css
@@ -77,40 +84,69 @@
 
 گام ۳: ساخت پایگاه‌داده MySQL (برای آرشیو و ساختار SQL)
   1. در cPanel وارد بخش "MySQL Databases" شوید.
-  2. یک دیتابیس بسازید (مثلاً mtdev_hilal) و یک کاربر دیتابیس تعریف کرده و
+  2. یک دیتابیس بسازید (مثلاً mtdir_Helal_Ahmar) و یک کاربر دیتابیس تعریف کرده و
      گزینه "ALL PRIVILEGES" را به آن بدهید.
-  3. وارد "phpMyAdmin" شوید، دیتابیس ساخته‌شده را انتخاب کنید، به تب Import بروید
-     و فایل زیر را بارگذاری و اجرا کنید:
-     backend/sql/schema.mysql.sql
+  3. وارد "phpMyAdmin" شوید، از ستون سمت چپ نام دیتابیس ساخته‌شده را انتخاب کنید،
+     به تب Import بروید و فایل زیر را اجرا کنید (بدون خطای #1044):
+     backend/sql/schema.mysql.sql  (یا backend/sql/cpanel_init_and_seed.sql با داده‌های اولیه)
 
-گام ۴: بارگذاری و راه‌اندازی سرور بک‌اند روی mt-dev.ir
-  1. در File Manager خارج از public_html (مثلاً در مسیر /home/<نام_کاربری_هاست>/hilal-ahmar)
-     دو پوشه زیر را بسازید:
-     - /home/<نام_کاربری_هاست>/hilal-ahmar/backend
-     - /home/<نام_کاربری_هاست>/hilal-storage/resources  (فضای ذخیره امن فایل‌های آموزشی)
-     - /home/<نام_کاربری_هاست>/hilal-ahmar/data         (محل فایل دیتابیس SQLite)
-  2. محتویات پوشه backend/ (شامل src/، sql/، package.json، .env.example) را داخل
-     /home/<نام_کاربری_هاست>/hilal-ahmar/backend آپلود کنید.
-  3. در cPanel وارد بخش "Setup Node.js App" شوید و روی "Create Application" کلیک کنید:
-     - Node.js version: 22.x (در صورت نبود، جدیدترین نسخه 22+)
-     - Application mode: Production
-     - Application root: hilal-ahmar/backend
-     - Application URL: mt-dev.ir/api  (یا mt-dev.ir با تنظیم Passenger / یا پورت داخلی)
-     - Application startup file: src/server.mjs
-  4. در پایین همان صفحه، بخش "Environment Variables" متغیرهای زیر را اضافه کنید:
-     - NODE_ENV        = production
-     - PORT            = 3000
-     - JWT_SECRET      = <یک رشته تصادفی بسیار امن حداقل ۶۴ کاراکتری بسازید>
-     - FILE_SIGN_SECRET= <یک رشته تصادفی مجزا حداقل ۶۴ کاراکتری بسازید>
-     - DB_PATH         = /home/<نام_کاربری_هاست>/hilal-ahmar/data/hilal_ahmar.sqlite
-     - STORAGE_DIR     = /home/<نام_کاربری_هاست>/hilal-storage/resources
-     - WEB_APP_DIR     = /home/<نام_کاربری_هاست>/public_html/app.mt-dev.ir
-  5. دکمه "CREATE" و سپس "START / RESTART" را بزنید.
-  6. نکته مهم در مورد آدرس /api:
-     اگر در Setup Node.js App آدرس Application URL را روی mt-dev.ir تنظیم کردید،
-     درخواست‌های mt-dev.ir/api/* مستقیم به سرور Node.js می‌رسند. در غیر این صورت
-     محتوای فایل backend/.htaccess.example را در .htaccess ریشه mt-dev.ir قرار دهید تا
-     تمام درخواست‌های /api/* به پورت سرویس Node.js هدایت شوند.
+گام ۴: راه‌اندازی سرور بک‌اند (در نبود "Setup Node.js App" در cPanel)
+  توجه مهم: اگر گزینه "Setup Node.js App" در کنترل‌پنل cPanel شما وجود ندارد،
+  ساختن پوشه node_modules روی ویندوز و آپلود آن به هاست اشتراکی باعث اجرای فایل server.js
+  روی هاست نمی‌شود (چون وب‌سرور Apache هاست بدون Node.js قادر به اجرای کد جاوااسکریپت سرور نیست).
+  برای این شرایط، دو راه دقیق و عملی در اختیار دارید:
+
+  ------------------------------------------------------------------------------
+  روش الف (پیشنهادی و قطعی برای هاست فعلی شما): استفاده از نسخه PHP API بدون نیاز به Node.js
+  ------------------------------------------------------------------------------
+  هاست cPanel شما به‌صورت پیش‌فرض از PHP 8، MySQL و .htaccess پشتیبانی می‌کند.
+  ساختار پوشه در هاست (/home/mtdir/):
+
+  /home/mtdir/
+  ├── app.mt-dev.ir/                   <-- تکمیل‌شده (فایل‌های web-app/ در اینجا هستند)
+  ├── Helal-storage/
+  │   └── resources/                   <-- مجوز 750 (محل امن فایل‌های آموزشی خارج از public_html)
+  └── public_html/
+      └── api/                         <-- محتویات پوشه php-api/ را دقیقاً اینجا آپلود کنید
+          ├── index.php
+          ├── .htaccess                <-- (حتماً Show Hidden Files روشن باشد)
+          ├── config.php               <-- کپی‌شده از config.example.php (مجوز 600)
+          └── lib/
+              ├── bootstrap.php
+              ├── mappers.php
+              └── sync_handlers.php
+
+  مراحل اجرا روی cPanel برای روش الف:
+  1. در File Manager وارد /home/mtdir/ شوید و پوشه /home/mtdir/Helal-storage/resources را با مجوز 750 بسازید.
+  2. وارد /home/mtdir/public_html/ شوید، پوشه‌ای به نام api بسازید و تمام فایل‌های داخل php-api/
+     (شامل index.php، .htaccess، config.example.php و پوشه lib/) را داخل /home/mtdir/public_html/api/ آپلود کنید.
+  3. فایل config.example.php را به config.php تغییر نام دهید (یا کپی کنید) و مقادیر زیر را وارد نمایید:
+     - db_name:  نام دیتابیس MySQL ساخته‌شده در گام ۳ (مثلاً mtdir_Helal_Ahmar)
+     - db_user:  نام کاربری دیتابیس (مثلاً mtdir_Helal_usr)
+     - db_pass:  رمز عبور دیتابیس MySQL
+     - jwt_secret و file_sign_secret: دو رشته تصادفی ۶۴ کاراکتری مجزا
+     - storage_dir: '/home/mtdir/Helal-storage/resources'
+     و مجوز config.php را روی 600 قرار دهید.
+  4. اگر می‌خواهید مسیر مستقیم /storage/resources/* نیز از همین مسیر سرویس بدهد، خط زیر را به
+     /home/mtdir/public_html/.htaccess اضافه کنید:
+     RewriteEngine On
+     RewriteRule ^storage/(.*)$ /api/index.php [QSA,L]
+  5. تمام! بلافاصله آدرس https://mt-dev.ir/api/health را باز کنید تا خروجی JSON با "status":"OK" ببینید.
+
+  ------------------------------------------------------------------------------
+  روش ب: ساخت و اجرای سرور Node.js روی ویندوز (برای تست ویندوز یا سرور مجازی ویندوز / Cloudflare Tunnel)
+  ------------------------------------------------------------------------------
+  1. روی ویندوز، Node.js نسخه 22 LTS را از nodejs.org نصب کنید.
+  2. پوشه backend/ را روی ویندوز باز کنید و روی فایل setup_windows.bat دابل‌کلیک کنید.
+     این اسکریپت به‌طور خودکار:
+     - پوشه‌های data و storage\resources را می‌سازد،
+     - فایل .env را با دو کلید تصادفی ۶۴ کاراکتری امن می‌سازد،
+     - دستور npm install --omit=dev را اجرا کرده و تست‌های سرور را بررسی می‌کند.
+  3. سپس روی start_windows.bat دابل‌کلیک کنید تا سرور روی http://127.0.0.1:3000/api/health فعال شود.
+  4. اگر می‌خواهید اپلیکیشن اندروید و وب‌سایت app.mt-dev.ir به این سرور ویندوزی متصل شوند،
+     باید ویندوز روشن بماند و از طریق سرور مجازی ویندوز (IIS Reverse Proxy) یا Cloudflare Tunnel
+     مسیر https://mt-dev.ir/api/* را به پورت 3000 ویندوز متصل نمایید.
+
 
 گام ۵: تست سلامت و راه‌اندازی اولیه
   1. آدرس زیر را در مرورگر باز کنید:

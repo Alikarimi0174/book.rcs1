@@ -1,0 +1,20 @@
+Options -Indexes
+
+# حفظ هدر Authorization برای تایید توکن JWT در Apache / LiteSpeed / PHP-FPM / cPanel
+<IfModule mod_authz_core.c>
+  CGIPassAuth On
+</IfModule>
+
+RewriteEngine On
+RewriteCond %{HTTP:Authorization} ^(.*)
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%1]
+
+# جلوگیری از دسترسی مستقیم مرورگر به فایل‌های تنظیمات
+<FilesMatch "^(config\.php|config\.example\.php)$">
+  Require all denied
+</FilesMatch>
+
+# هدایت تمام درخواست‌های /api/* به index.php
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^(.*)$ index.php [QSA,L]

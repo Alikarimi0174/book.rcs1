@@ -157,7 +157,7 @@ function sendError(res, status, message, extra = {}) {
 }
 
 export function createAppServer({
-  dbPath = process.env.DB_PATH || path.resolve(__dirname, '../data/hilal_ahmar.sqlite'),
+  dbPath = process.env.DB_PATH || path.resolve(__dirname, '../data/Helal_Ahmar.sqlite'),
   storageDir = process.env.STORAGE_DIR || path.resolve(__dirname, '../storage/resources'),
   webAppDir = process.env.WEB_APP_DIR || path.resolve(__dirname, '../../web-app')
 } = {}) {
@@ -398,7 +398,7 @@ export function createAppServer({
       }
 
       if (req.method === 'GET' && pathname === '/api/docs') {
-        const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>mt-dev.ir API Docs</title></head><body style="font-family:sans-serif;padding:24px"><h1>Hilal Ahmar Unified API (mt-dev.ir)</h1><p>OpenAPI Specification: <a href="/api/openapi.json">/api/openapi.json</a></p></body></html>`;
+        const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>mt-dev.ir API Docs</title></head><body style="font-family:sans-serif;padding:24px"><h1>Helal Ahmar Unified API (mt-dev.ir)</h1><p>OpenAPI Specification: <a href="/api/openapi.json">/api/openapi.json</a></p></body></html>`;
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(html);
         return;
@@ -884,7 +884,7 @@ export function createAppServer({
         const id = meta.id || generateUuid('res');
         const fileId = meta.fileId || generateUuid('file');
         const safeFileName = sanitizeFilename(uploadedFile?.fileName || meta.fileName || `${id}.txt`);
-        const fileBuffer = uploadedFile?.buffer || Buffer.from(String(meta.description || meta.title || 'Hilal Ahmar Resource'), 'utf8');
+        const fileBuffer = uploadedFile?.buffer || Buffer.from(String(meta.description || meta.title || 'Helal Ahmar Resource'), 'utf8');
         const checksum = sha256Hex(fileBuffer);
         const diskFileName = `${fileId}_${safeFileName}`;
         const diskPath = path.resolve(resolvedStorageDir, diskFileName);
@@ -1477,6 +1477,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   const port = Number(process.env.PORT || 3000);
   const { server } = createAppServer();
   server.listen(port, '0.0.0.0', () => {
-    console.log(`Hilal Ahmar Unified API listening on http://0.0.0.0:${port}`);
+    console.log(`Helal Ahmar Unified API listening on http://0.0.0.0:${port}`);
   });
 }

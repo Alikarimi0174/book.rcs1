@@ -151,7 +151,7 @@ test('Full-stack acceptance: unified auth, RBAC, multipart upload, shared exams,
     assert.equal(quizRes.status, 201);
 
     // Multipart resource upload with verifiable SHA-256
-    const fileContent = Buffer.from('%PDF-1.4 Hilal Ahmar Guide Sample Content', 'utf8');
+    const fileContent = Buffer.from('%PDF-1.4 Helal Ahmar Guide Sample Content', 'utf8');
     const expectedSha = crypto.createHash('sha256').update(fileContent).digest('hex');
     const boundary = '----MtDevTestBoundary789';
     const metaJson = JSON.stringify({
@@ -330,7 +330,7 @@ test('Express.js backend/server.js enforces JWT auth, handles courses/scenarios/
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mtdev-express-server-test-'));
   const storageDir = path.join(tmpDir, 'storage');
   fs.mkdirSync(storageDir, { recursive: true });
-  fs.writeFileSync(path.join(storageDir, 'sample-guide.txt'), 'Hilal Ahmar Storage Content', 'utf8');
+  fs.writeFileSync(path.join(storageDir, 'sample-guide.txt'), 'Helal Ahmar Storage Content', 'utf8');
 
   const { app, db } = createExpressServer({
     dbPath: path.join(tmpDir, 'test.sqlite'),
@@ -417,7 +417,7 @@ test('Express.js backend/server.js enforces JWT auth, handles courses/scenarios/
     // Static file from STORAGE_DIR + traversal block
     const staticResp = await fetch(`${baseUrl}/storage/resources/sample-guide.txt`);
     assert.equal(staticResp.status, 200);
-    assert.equal(await staticResp.text(), 'Hilal Ahmar Storage Content');
+    assert.equal(await staticResp.text(), 'Helal Ahmar Storage Content');
 
     const traversalResp = await fetch(`${baseUrl}/storage/resources/..%2Fpackage.json`);
     assert.equal(traversalResp.status, 403);

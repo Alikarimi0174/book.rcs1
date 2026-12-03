@@ -1,5 +1,5 @@
 /**
- * Hilal Ahmar First-Aid Unified Express.js Server (mt-dev.ir & app.mt-dev.ir)
+ * Helal Ahmar First-Aid Unified Express.js Server (mt-dev.ir & app.mt-dev.ir)
  * -----------------------------------------------------------------------------
  * Production-ready Express 5 REST API & Static Storage Server adhering to the
  * unified schema (backend/sql/schema.mysql.sql & backend/src/db.mjs).
@@ -85,7 +85,7 @@ function logEvent(level, message, meta = {}) {
 }
 
 export function createExpressServer({
-  dbPath = process.env.DB_PATH || path.resolve(__dirname, 'data/hilal_ahmar.sqlite'),
+  dbPath = process.env.DB_PATH || path.resolve(__dirname, 'data/Helal_Ahmar.sqlite'),
   storageDir = process.env.STORAGE_DIR || path.resolve(__dirname, 'storage/resources'),
   webAppDir = process.env.WEB_APP_DIR || path.resolve(__dirname, '../web-app')
 } = {}) {
@@ -378,7 +378,7 @@ export function createExpressServer({
 
   app.get('/api/docs', (_req, res) => {
     res.type('html').send(
-      '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>mt-dev.ir API Docs</title></head><body style="font-family:sans-serif;padding:24px"><h1>Hilal Ahmar Unified API (mt-dev.ir)</h1><p>OpenAPI Spec: <a href="/api/openapi.json">/api/openapi.json</a></p></body></html>'
+      '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>mt-dev.ir API Docs</title></head><body style="font-family:sans-serif;padding:24px"><h1>Helal Ahmar Unified API (mt-dev.ir)</h1><p>OpenAPI Spec: <a href="/api/openapi.json">/api/openapi.json</a></p></body></html>'
     );
   });
 
@@ -814,7 +814,7 @@ export function createExpressServer({
       fileName = sanitizeFilename(meta.fileName);
       mimeType = meta.mimeType || 'application/octet-stream';
     } else {
-      fileBuffer = Buffer.from(String(meta.description || meta.title || 'Hilal Ahmar Resource'), 'utf8');
+      fileBuffer = Buffer.from(String(meta.description || meta.title || 'Helal Ahmar Resource'), 'utf8');
       fileName = sanitizeFilename(meta.fileName || `${meta.id || 'resource'}.txt`);
       mimeType = meta.mimeType || 'text/plain; charset=utf-8';
     }

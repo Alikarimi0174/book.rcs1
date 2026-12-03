@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 -- ۳. دسته‌بندی موضوعات کمک‌های اولیه
 CREATE TABLE IF NOT EXISTS categories (
   id VARCHAR(64) PRIMARY KEY,
+  uuid CHAR(36) NOT NULL UNIQUE,
   title VARCHAR(160) NOT NULL,
   description TEXT NOT NULL,
   icon_name VARCHAR(64) NOT NULL DEFAULT 'kit',
@@ -275,9 +276,9 @@ CREATE TABLE IF NOT EXISTS sms_templates (
   INDEX idx_sms_updated (updated_at_utc)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- ۸. لاگ تغییرات همگام‌سازی افزایشی و کلیدهای Idempotency
+-- ۸. لاگ تغییرات همگام‌سازی افزایشی (با شناسه UUID بدون Auto-Increment) و کلیدهای Idempotency
 CREATE TABLE IF NOT EXISTS sync_log (
-  seq BIGINT AUTO_INCREMENT PRIMARY KEY,
+  id CHAR(36) PRIMARY KEY,
   entity_type VARCHAR(40) NOT NULL,
   entity_uuid VARCHAR(64) NOT NULL,
   operation ENUM('INSERT', 'UPDATE', 'DELETE') NOT NULL,
@@ -285,7 +286,8 @@ CREATE TABLE IF NOT EXISTS sync_log (
   platform ENUM('ANDROID', 'WEB', 'SYSTEM') NOT NULL DEFAULT 'SYSTEM',
   version INT NOT NULL DEFAULT 1,
   updated_at_utc BIGINT NOT NULL,
-  INDEX idx_synclog_updated (updated_at_utc)
+  INDEX idx_synclog_updated (updated_at_utc),
+  INDEX idx_synclog_entity (entity_type, entity_uuid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS idempotency_keys (
@@ -299,12 +301,12 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 -- داده‌های اولیه (Seed) برای شروع فوری سامانه بدون تداخل تکراری
 -- ============================================================================
 
-INSERT IGNORE INTO categories (id, title, description, icon_name, priority_order, is_emergency_critical, version, is_deleted, created_at_utc, updated_at_utc) VALUES
-  ('cat_cpr', 'احیای قلبی و تنفسی', 'پروتکل احیای پایه (BLS) و ماساژ قلبی با ریتم ۱۱۰ ضربه در دقیقه', 'cpr', 1, 1, 1, 0, 1735689600000, 1735689600000),
-  ('cat_bleeding', 'کنترل خونریزی و شوک', 'فشار مستقیم، پانسمان فشاری و پیشگیری از شوک هموراژیک', 'bleeding', 2, 1, 1, 0, 1735689600000, 1735689600000),
-  ('cat_burns', 'سوختگی‌ها', 'خنک‌سازی فوری با آب جاری ۱۵ تا ۲۰ دقیقه و پوشش استریل', 'burns', 3, 0, 1, 0, 1735689600000, 1735689600000),
-  ('cat_trauma', 'شکستگی و تروما', 'بی‌حرکت‌سازی مفصل بالا و پایین و کنترل نبض انتهایی', 'fracture', 4, 0, 1, 0, 1735689600000, 1735689600000),
-  ('cat_choking', 'انسداد راه هوایی و خفگی', 'مانور هایملیک و ضربه بین دو کتف در بزرگسال و نوزاد', 'choking', 5, 1, 1, 0, 1735689600000, 1735689600000);
+INSERT IGNORE INTO categories (id, uuid, title, description, icon_name, priority_order, is_emergency_critical, version, is_deleted, created_at_utc, updated_at_utc) VALUES
+  ('cat_cpr', '11111111-1111-4111-8111-000000000001', 'احیای قلبی و تنفسی', 'پروتکل احیای پایه (BLS) و ماساژ قلبی با ریتم ۱۱۰ ضربه در دقیقه', 'cpr', 1, 1, 1, 0, 1735689600000, 1735689600000),
+  ('cat_bleeding', '11111111-1111-4111-8111-000000000002', 'کنترل خونریزی و شوک', 'فشار مستقیم، پانسمان فشاری و پیشگیری از شوک هموراژیک', 'bleeding', 2, 1, 1, 0, 1735689600000, 1735689600000),
+  ('cat_burns', '11111111-1111-4111-8111-000000000003', 'سوختگی‌ها', 'خنک‌سازی فوری با آب جاری ۱۵ تا ۲۰ دقیقه و پوشش استریل', 'burns', 3, 0, 1, 0, 1735689600000, 1735689600000),
+  ('cat_trauma', '11111111-1111-4111-8111-000000000004', 'شکستگی و تروما', 'بی‌حرکت‌سازی مفصل بالا و پایین و کنترل نبض انتهایی', 'fracture', 4, 0, 1, 0, 1735689600000, 1735689600000),
+  ('cat_choking', '11111111-1111-4111-8111-000000000005', 'انسداد راه هوایی و خفگی', 'مانور هایملیک و ضربه بین دو کتف در بزرگسال و نوزاد', 'choking', 5, 1, 1, 0, 1735689600000, 1735689600000);
 
 INSERT IGNORE INTO courses (id, uuid, category_id, category_title, title, short_desc, overview, icon_name, points, dos_json, donts_json, emergency_tips_json, version, is_deleted, created_at_utc, updated_at_utc) VALUES
   (

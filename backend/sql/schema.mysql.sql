@@ -1,4 +1,5 @@
--- Unified MySQL 8 / MariaDB Schema for Hilal Ahmar First-Aid (mt-dev.ir & app.mt-dev.ir)
+-- Unified MySQL 8 / MariaDB Schema for Helal Ahmar First-Aid (mt-dev.ir & app.mt-dev.ir)
+-- All shared tables and sync_log use stable UUID primary keys (CHAR(36)/VARCHAR(64)) instead of AUTO_INCREMENT.
 -- Safe for Iranian cPanel phpMyAdmin: select your database first, then Import this file.
 
 SET NAMES utf8mb4;
@@ -39,6 +40,7 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 
 CREATE TABLE IF NOT EXISTS categories (
   id VARCHAR(64) PRIMARY KEY,
+  uuid CHAR(36) NOT NULL UNIQUE,
   title VARCHAR(160) NOT NULL,
   description TEXT NOT NULL,
   icon_name VARCHAR(64) NOT NULL DEFAULT 'kit',
@@ -265,7 +267,7 @@ CREATE TABLE IF NOT EXISTS sms_templates (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS sync_log (
-  seq BIGINT AUTO_INCREMENT PRIMARY KEY,
+  id CHAR(36) PRIMARY KEY,
   entity_type VARCHAR(40) NOT NULL,
   entity_uuid VARCHAR(64) NOT NULL,
   operation ENUM('INSERT', 'UPDATE', 'DELETE') NOT NULL,
@@ -273,7 +275,8 @@ CREATE TABLE IF NOT EXISTS sync_log (
   platform ENUM('ANDROID', 'WEB', 'SYSTEM') NOT NULL DEFAULT 'SYSTEM',
   version INT NOT NULL DEFAULT 1,
   updated_at_utc BIGINT NOT NULL,
-  INDEX idx_synclog_updated (updated_at_utc)
+  INDEX idx_synclog_updated (updated_at_utc),
+  INDEX idx_synclog_entity (entity_type, entity_uuid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS idempotency_keys (

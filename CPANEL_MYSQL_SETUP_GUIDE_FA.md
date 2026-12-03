@@ -22,15 +22,15 @@
 
 ### ۱. ساخت دیتابیس و کاربر در cPanel
 1. وارد cPanel شوید و بخش **MySQL Databases** را باز کنید.
-2. در قسمت **Create New Database** نام دیتابیس را بسازید (برای مثال: `mtdevir_hilal_ahmar`).
+2. در قسمت **Create New Database** نام دیتابیس را بسازید (برای مثال: `mtdir_Helal_Ahmar`).
 3. در قسمت **MySQL Users -> Add New User** یک نام کاربری و رمز عبور تصادفی قوی (حداقل ۲۴ کاراکتر، ترکیبی از حروف و اعداد) بسازید.
 4. در قسمت **Add User To Database** کاربر جدید را به دیتابیس متصل کرده و تیک **ALL PRIVILEGES** را بزنید.
 
 ### ۲. ایمپورت اسکریپت اولیه جداول و داده‌ها در phpMyAdmin
 1. در cPanel وارد **phpMyAdmin** شوید.
-2. از ستون سمت چپ، نام دیتابیس ساخته‌شده (`mtdevir_hilal_ahmar`) را انتخاب کنید.
-3. از منوی بالا روی **Import** بزنید، فایل **`backend/sql/cpanel_init_and_seed.sql`** را انتخاب کرده و **Go** را بزنید.
-4. پس از اجرا مطمئن شوید جداول زیر ایجاد شده‌اند و Collation تمام آن‌ها `utf8mb4_unicode_ci` است:
+2. از ستون سمت چپ، نام دیتابیس ساخته‌شده (`mtdir_Helal_Ahmar`) را انتخاب کنید.
+3. از منوی بالا روی **Import** بزنید، فایل **`backend/sql/schema.mysql.sql`** (یا `cpanel_init_and_seed.sql` برای داده‌های نمونه) را انتخاب کرده و **Go** را بزنید.
+4. پس از اجرا مطمئن شوید جداول زیر ایجاد شده‌اند (همگی با کلید اصلی `UUID` بدون `AUTO_INCREMENT`) و Collation تمام آن‌ها `utf8mb4_unicode_ci` است:
    - `users`, `refresh_tokens`
    - `categories`, `courses`, `lessons`, `lesson_steps`
    - `scenarios`, `scenario_steps`
@@ -42,13 +42,13 @@
 
 ## بخش سوم: پیکربندی فایل `.env` و تنظیمات اولیه بک‌اند
 
-1. محتویات پوشه `backend/` را در مسیری **خارج از `public_html`** آپلود کنید، مثلاً:
-   `/home/<CPANEL_USER>/hilal-ahmar/backend/`
+1. محتویات پوشه `backend/` را در مسیری **خارج از `public_html`** آپلود کنید:
+   `/home/mtdir/Helal-Ahmar/backend/`
 2. دو پوشه زیر را با دستور Terminal یا File Manager بسازید و مجوز `750` بدهید:
    ```bash
-   mkdir -p /home/<CPANEL_USER>/hilal-storage/resources
-   mkdir -p /home/<CPANEL_USER>/hilal-ahmar/data
-   chmod 750 /home/<CPANEL_USER>/hilal-storage /home/<CPANEL_USER>/hilal-storage/resources /home/<CPANEL_USER>/hilal-ahmar/data
+   mkdir -p /home/mtdir/Helal-storage/resources
+   mkdir -p /home/mtdir/Helal-Ahmar/data
+   chmod 750 /home/mtdir/Helal-storage /home/mtdir/Helal-storage/resources /home/mtdir/Helal-Ahmar/data
    ```
 3. فایل `backend/.env.example` را به `backend/.env` کپی کنید و با مجوز `600` ذخیره نمایید:
    ```ini
@@ -60,18 +60,18 @@
    JWT_SECRET=<کلید_۶۴_کاراکتری_۱>
    FILE_SIGN_SECRET=<کلید_۶۴_کاراکتری_۲>
 
-   DB_PATH=/home/<CPANEL_USER>/hilal-ahmar/data/hilal_ahmar.sqlite
-   STORAGE_DIR=/home/<CPANEL_USER>/hilal-storage/resources
-   WEB_APP_DIR=/home/<CPANEL_USER>/public_html/app.mt-dev.ir
+   DB_PATH=/home/mtdir/Helal-Ahmar/data/Helal_Ahmar.sqlite
+   STORAGE_DIR=/home/mtdir/Helal-storage/resources
+   WEB_APP_DIR=/home/mtdir/app.mt-dev.ir
 
    MYSQL_HOST=127.0.0.1
    MYSQL_PORT=3306
-   MYSQL_DATABASE=mtdevir_hilal_ahmar
-   MYSQL_USER=mtdevir_hilal_usr
+   MYSQL_DATABASE=mtdir_Helal_Ahmar
+   MYSQL_USER=mtdir_Helal_usr
    MYSQL_PASSWORD=<رمز_دیتابیس_MySQL>
    ```
    ```bash
-   chmod 600 /home/<CPANEL_USER>/hilal-ahmar/backend/.env
+   chmod 600 /home/mtdir/Helal-Ahmar/backend/.env
    ```
 
 ---
@@ -81,16 +81,16 @@
 1. در **Setup Node.js App**:
    - **Node.js version:** `22.x`
    - **Application mode:** `Production`
-   - **Application root:** `hilal-ahmar/backend`
+   - **Application root:** `Helal-Ahmar/backend`
    - **Application URL:** `mt-dev.ir`
    - **Application startup file:** `server.js`
 2. روی **Create** بزنید، سپس روی **Run NPM Install** کلیک کنید (یا در Terminal دستور زیر را بزنید):
    ```bash
-   cd /home/<CPANEL_USER>/hilal-ahmar/backend
+   cd /home/mtdir/Helal-Ahmar/backend
    npm install --omit=dev
    ```
 3. متغیرهای `.env` را در بخش **Environment Variables** پنل Node.js App نیز ثبت کرده و سرویس را **Start** کنید.
-4. وب‌اپلیکیشن `web-app/` (شامل `web-app/.htaccess`) را داخل `/home/<CPANEL_USER>/public_html/app.mt-dev.ir` آپلود کنید و گواهی SSL را با **AutoSSL** برای هر دو دامنه فعال نمایید.
+4. فایل‌های `web-app/` (شامل `web-app/.htaccess`) را در `/home/mtdir/app.mt-dev.ir/` نگه دارید و گواهی SSL را با **AutoSSL** برای هر دو دامنه فعال نمایید. (در صورت نبود `Setup Node.js App` در هاست، از پوشه `php-api/` در `/home/mtdir/public_html/api/` استفاده کنید.)
 
 ---
 

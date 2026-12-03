@@ -2,10 +2,10 @@ export function buildOpenApiSpec(baseUrl = 'https://mt-dev.ir') {
   return {
     openapi: '3.0.3',
     info: {
-      title: 'Hilal Ahmar First-Aid Unified API (mt-dev.ir)',
+      title: 'Helal Ahmar First-Aid Unified API (mt-dev.ir)',
       version: '2.0.0',
       description:
-        'Unified REST API supporting the Hilal Ahmar Android app and app.mt-dev.ir web PWA with bidirectional Room sync, exams, and signed media delivery.'
+        'Unified REST API supporting the Helal Ahmar Android app and app.mt-dev.ir web PWA with bidirectional Room sync, exams, and signed media delivery.'
     },
     servers: [
       { url: `${baseUrl}/api`, description: 'Production API (mt-dev.ir)' },

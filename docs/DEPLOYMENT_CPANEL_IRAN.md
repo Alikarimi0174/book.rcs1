@@ -8,9 +8,9 @@
 
 | دامنه / زیردامنه | نقش | مسیر سرویس |
 | --- | --- | --- |
-| `https://mt-dev.ir/api/*` | REST API مشترک و همگام‌سازی | Node.js Application (`backend/src/server.mjs`) |
-| `https://mt-dev.ir/storage/resources/*` | فضای ذخیره‌سازی PDF، تصویر، صوت و اسلاید | دایرکتوری خارج از `public_html` با دانلود امضاشده |
-| `https://app.mt-dev.ir` | وب‌اپلیکیشن پیش‌رونده (PWA) | پوشه `web-app/` |
+| `https://mt-dev.ir/api/*` | REST API مشترک و همگام‌سازی | Node.js Application (`backend/server.js`) |
+| `https://mt-dev.ir/storage/resources/*` | فضای ذخیره‌سازی PDF، تصویر، صوت و اسلاید | دایرکتوری خارج از `public_html` (`/home/mtdir/Helal-storage/resources`) |
+| `https://app.mt-dev.ir` | وب‌اپلیکیشن پیش‌رونده (PWA) | پوشه `/home/mtdir/app.mt-dev.ir` (محتویات `web-app/`) |
 
 > **الزام امنیتی:** گواهینامه **Let's Encrypt / AutoSSL** را در cPanel برای هر دو دامنه `mt-dev.ir` و `app.mt-dev.ir` فعال کنید و ریدایرکت اجباری `HTTP -> HTTPS` را تنظیم نمایید. اندروید ۹+ بدون HTTPS اجازه ارتباط عادی با API را نمی‌دهد.
 
@@ -18,29 +18,29 @@
 
 ## ۲. راه‌اندازی پایگاه‌داده MySQL / MariaDB در cPanel
 
-1. در بخش **MySQL Databases** یک دیتابیس جدید با نام نمونه `mtdev_hilal` بسازید.
+1. در بخش **MySQL Databases** یک دیتابیس جدید با نام نمونه `mtdir_Helal_Ahmar` بسازید.
 2. یک کاربر دیتابیس تعریف کرده و دسترسی **ALL PRIVILEGES** را به دیتابیس بدهید.
-3. وارد **phpMyAdmin** شوید و اسکریپت `backend/sql/schema.mysql.sql` را اجرا (Import) نمایید تا جداول `users`, `categories`, `courses`, `scenarios`, `resources`, `quizzes`, `quiz_attempts`, `red_crescent_centres`, `sms_templates`, `refresh_tokens`, `sync_log`, `idempotency_keys` ساخته شوند.
+3. وارد **phpMyAdmin** شوید و اسکریپت `backend/sql/schema.mysql.sql` (یا `cpanel_init_and_seed.sql`) را اجرا (Import) نمایید تا جداول با کلید اصلی `UUID` (بدون `AUTO_INCREMENT`) ساخته شوند.
 4. Charset کل جداول باید `utf8mb4_unicode_ci` باشد تا متن فارسی بدون خطا ذخیره شود.
 
 ---
 
-## ۳. راه‌اندازی Node.js Backend روی cPanel (Application Manager / Phusion Passenger)
+## ۳. راه‌اندازی Node.js Backend روی cPanel (یا PHP API در نبود Setup Node.js App)
 
-1. فایل‌های پوشه `backend/` و `web-app/` را در مسیر `/home/<cpanel_user>/hilal-ahmar/` آپلود کنید.
+1. محتویات پوشه `backend/` را در `/home/mtdir/Helal-Ahmar/backend/` و محتویات `web-app/` را در `/home/mtdir/app.mt-dev.ir/` آپلود کنید.
 2. در cPanel وارد **Setup Node.js App** شوید:
-   - **Node.js Version:** `20.x` یا `22.x`
+   - **Node.js Version:** `22.x` (برای پشتیبانی از `node:sqlite`)
    - **Application Mode:** `Production`
-   - **Application Root:** `/home/<cpanel_user>/hilal-ahmar/backend`
-   - **Application Startup File:** `src/server.mjs`
+   - **Application Root:** `Helal-Ahmar/backend`
+   - **Application Startup File:** `server.js`
 3. متغیرهای محیطی (Environment Variables) زیر را در پنل Node.js App تنظیم کنید (هرگز در کد قرار ندهید):
    - `NODE_ENV=production`
    - `PORT=3000`
    - `JWT_SECRET=<کلید تصادفی حداقل ۶۴ کاراکتری>`
    - `FILE_SIGN_SECRET=<کلید تصادفی مجزا برای لینک دانلود امضاشده>`
-   - `DB_PATH=/home/<cpanel_user>/hilal-ahmar/data/hilal_ahmar.sqlite` (یا اتصال MySQL در نسخه متصل به درایور `mysql2`)
-   - `STORAGE_DIR=/home/<cpanel_user>/hilal-storage/resources`
-   - `WEB_APP_DIR=/home/<cpanel_user>/hilal-ahmar/web-app`
+   - `DB_PATH=/home/mtdir/Helal-Ahmar/data/Helal_Ahmar.sqlite`
+   - `STORAGE_DIR=/home/mtdir/Helal-storage/resources`
+   - `WEB_APP_DIR=/home/mtdir/app.mt-dev.ir`
 4. سرویس را **Start / Restart** کرده و سلامت را با درخواست زیر بررسی نمایید:
    `https://mt-dev.ir/api/health`
 
@@ -74,8 +74,8 @@
 
 یک Cron Job روزانه در ساعت ۳ بامداد تعریف کنید:
 ```bash
-mysqldump -u mtdev_user -p"$DB_PASS" mtdev_hilal | gzip > /home/<cpanel_user>/backups/hilal_$(date +\%F).sql.gz
-tar -czf /home/<cpanel_user>/backups/storage_$(date +\%F).tar.gz /home/<cpanel_user>/hilal-storage/resources
+mysqldump -u mtdir_Helal_usr -p"$DB_PASS" mtdir_Helal_Ahmar | gzip > /home/mtdir/backups/Helal_$(date +\%F).sql.gz
+tar -czf /home/mtdir/backups/storage_$(date +\%F).tar.gz /home/mtdir/Helal-storage/resources
 ```
 
 ---

@@ -359,7 +359,7 @@ class SyncAndFullStackRobolectricTest {
 
     @Test
     fun `fileDownloadManager verifies sha256 uses local cache and invalidates stale checksum`() = runBlocking {
-        var currentContent = "Hilal Ahmar PDF Payload v1".toByteArray(StandardCharsets.UTF_8)
+        var currentContent = "Helal Ahmar PDF Payload v1".toByteArray(StandardCharsets.UTF_8)
         fun sha256(bytes: ByteArray): String =
             MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
@@ -409,7 +409,7 @@ class SyncAndFullStackRobolectricTest {
         assertEquals(1, downloadHits.get())
 
         // 3. Server updates file content -> checksum changes -> cache invalidated & re-downloaded
-        currentContent = "Hilal Ahmar PDF Payload v2 Updated".toByteArray(StandardCharsets.UTF_8)
+        currentContent = "Helal Ahmar PDF Payload v2 Updated".toByteArray(StandardCharsets.UTF_8)
         val thirdDl = manager.downloadOrGetCached("f_cpr", "res_cpr", "cpr_guide.pdf")
         assertTrue(thirdDl.success)
         assertFalse(thirdDl.fromCache)

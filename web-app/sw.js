@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hilal-ahmar-pwa-v2';
+const CACHE_NAME = 'Helal-Ahmar-pwa-v2';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

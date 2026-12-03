@@ -7,12 +7,12 @@ const API_BASE = (() => {
 })();
 
 const STORAGE_KEYS = {
-  ACCESS_TOKEN: 'hilal_access_token',
-  REFRESH_TOKEN: 'hilal_refresh_token',
-  USER: 'hilal_user',
-  THEME: 'hilal_theme',
-  LAST_SYNC: 'hilal_last_sync',
-  SNAPSHOT: 'hilal_offline_snapshot'
+  ACCESS_TOKEN: 'Helal_access_token',
+  REFRESH_TOKEN: 'Helal_refresh_token',
+  USER: 'Helal_user',
+  THEME: 'Helal_theme',
+  LAST_SYNC: 'Helal_last_sync',
+  SNAPSHOT: 'Helal_offline_snapshot'
 };
 
 const CREATOR_INFO = {
