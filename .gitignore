@@ -27,3 +27,8 @@ backend/storage/
 RELEASE-SIGNING-NOTE.txt
 *.keystore
 *.jks
+
+# published through GitHub Releases
+/FirstAid_*.apk
+/FirstAid_*.aab
+/FirstAid_AndroidStudio_Project.zip
