@@ -130,6 +130,52 @@ function isValidIranianMobile(string $mobile): bool
     return (bool) preg_match('/^09\d{9}$/', normalizeDigits($mobile));
 }
 
+/**
+ * Client IP for throttling (cPanel/LiteSpeed sets REMOTE_ADDR reliably).
+ */
+function clientIp(): string
+{
+    return (string) ($_SERVER['REMOTE_ADDR'] ?? 'unknown');
+}
+
+/**
+ * Database-backed fixed-window rate limiter.
+ *
+ * @return bool True when the request is within the allowed quota.
+ */
+function rateLimit(PDO $pdo, string $key, int $max, int $windowSeconds): bool
+{
+    static $ready = false;
+    if (!$ready) {
+        try {
+            $pdo->exec('CREATE TABLE IF NOT EXISTS api_rate_limits (k VARCHAR(191) NOT NULL PRIMARY KEY, hits INT NOT NULL DEFAULT 0, reset_at BIGINT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+            $ready = true;
+        } catch (Throwable $e) {
+            return true; // never hard-fail the API because of the limiter
+        }
+    }
+    $bucket = hash('sha256', $key);
+    $now = nowMs();
+    $resetAt = $now + ($windowSeconds * 1000);
+    try {
+        $pdo->prepare('DELETE FROM api_rate_limits WHERE reset_at < ?')->execute([$now]);
+        $pdo->prepare('INSERT INTO api_rate_limits (k, hits, reset_at) VALUES (?, 1, ?) ON DUPLICATE KEY UPDATE hits = hits + 1')->execute([$bucket, $resetAt]);
+        $stmt = $pdo->prepare('SELECT hits FROM api_rate_limits WHERE k = ? LIMIT 1');
+        $stmt->execute([$bucket]);
+        $hits = (int) $stmt->fetchColumn();
+        return $hits <= $max;
+    } catch (Throwable $e) {
+        return true;
+    }
+}
+
+function enforceRateLimit(PDO $pdo, string $key, int $max, int $windowSeconds, string $message = 'تعداد درخواست‌ها بیش از حد مجاز است. کمی بعد دوباره تلاش کنید.'): void
+{
+    if (!rateLimit($pdo, $key, $max, $windowSeconds)) {
+        sendJson(['success' => false, 'message' => $message], 429);
+    }
+}
+
 function generateUuid(string $prefix = 'id'): string
 {
     $bytes = random_bytes(16);

@@ -70,9 +70,9 @@ class SyncEngine(
         }
     }
 
-    suspend fun syncNow(): SyncRunResult = withContext(Dispatchers.IO) {
+    suspend fun syncNow(full: Boolean = false): SyncRunResult = withContext(Dispatchers.IO) {
         val pushOutcome = pushToServer()
-        val pullOutcome = pullFromServer()
+        val pullOutcome = pullFromServer(forceFull = full)
 
         val combinedSuccess = pushOutcome.success && pullOutcome.success
         val msg = when {
@@ -95,9 +95,12 @@ class SyncEngine(
         )
     }
 
-    suspend fun pullFromServer(): SyncRunResult = withContext(Dispatchers.IO) {
+    suspend fun pullFromServer(forceFull: Boolean = false): SyncRunResult = withContext(Dispatchers.IO) {
         return@withContext try {
-            val lastSync = tokenStorage.getLastSyncTimestamp()
+            // A manual sync must not depend on the device clock: if the phone's
+            // clock is ahead of the server, incremental `since` values skip new
+            // courses forever. forceFull therefore pulls from the beginning.
+            val lastSync = if (forceFull) 0L else tokenStorage.getLastSyncTimestamp()
             val response = apiService.pullSyncChanges(lastSync)
             if (!response.isSuccessful) {
                 return@withContext SyncRunResult(
@@ -125,6 +128,28 @@ class SyncEngine(
                 message = e.message ?: "خطای شبکه هنگام دریافت تغییرات"
             )
         }
+    }
+
+    /**
+     * Write the public course catalogue (GET /api/courses + /api/categories)
+     * into Room. Used as a guaranteed fallback when the authenticated
+     * incremental sync is rejected or a token is missing, so newly created
+     * courses still reach the app.
+     */
+    suspend fun applyPublicCatalog(
+        courses: List<com.example.data.remote.TopicDto>,
+        categories: List<com.example.data.remote.CategoryDto>
+    ): Int = withContext(Dispatchers.IO) {
+        applyPulledPayload(
+            SyncPullResponseDto(
+                // 0 keeps the incremental sync cursor untouched: this fallback
+                // must never advance lastSync to the device clock.
+                serverTimestamp = 0L,
+                serverVersion = tokenStorage.getLastServerVersion(),
+                categories = categories,
+                courses = courses
+            )
+        )
     }
 
     private suspend fun applyPulledPayload(payload: SyncPullResponseDto): Int {
@@ -166,10 +191,13 @@ class SyncEngine(
             if (shouldAcceptServerRecord(local?.lastModified, local?.syncStatus, course.updatedAt)) {
                 val stepsJson = JSONArray().apply {
                     course.steps.forEachIndexed { idx, stepText ->
+                        val separator = stepText.indexOf(": ")
+                        val stepTitle = if (separator > 0) stepText.substring(0, separator).trim() else "گام ${idx + 1}"
+                        val stepDesc = if (separator > 0) stepText.substring(separator + 2).trim() else stepText
                         put(JSONObject().apply {
                             put("stepNumber", idx + 1)
-                            put("title", "گام ${idx + 1}")
-                            put("description", stepText)
+                            put("title", stepTitle.ifBlank { "گام ${idx + 1}" })
+                            put("description", stepDesc)
                             put("caution", "")
                         })
                     }
@@ -474,6 +502,47 @@ class SyncEngine(
 
     private suspend fun collectPendingChangesSorted(): List<SyncChangeItemDto> {
         val changes = mutableListOf<SyncChangeItemDto>()
+
+        database.lessonDao().getPendingSyncLessons().forEach { lesson ->
+            val steps = runCatching {
+                val arr = JSONArray(lesson.stepsJson)
+                (0 until arr.length()).map { i ->
+                    val obj = arr.optJSONObject(i)
+                    if (obj == null) {
+                        arr.optString(i)
+                    } else {
+                        val title = obj.optString("title")
+                        val desc = obj.optString("description")
+                        if (title.isBlank() || title.startsWith("گام")) desc else "$title: $desc"
+                    }
+                }
+            }.getOrDefault(emptyList())
+            val payload = JSONObject().apply {
+                put("id", lesson.id)
+                put("uuid", lesson.uuid)
+                put("title", lesson.title)
+                put("shortDesc", lesson.shortDesc)
+                put("category", lesson.category)
+                put("iconName", lesson.iconName)
+                put("points", lesson.points)
+                put("overview", lesson.overview)
+                put("steps", JSONArray(steps))
+                put("dos", safeJsonArray(lesson.dosJson))
+                put("donts", safeJsonArray(lesson.dontsJson))
+                put("emergencyTips", safeJsonArray(lesson.emergencyTipsJson))
+                put("isDeleted", lesson.isDeleted)
+            }.toString()
+            changes.add(
+                SyncChangeItemDto(
+                    entityType = ENTITY_COURSE,
+                    uuid = lesson.uuid,
+                    operationType = lesson.operationType,
+                    version = lesson.version,
+                    lastModified = lesson.lastModified,
+                    payloadJson = payload
+                )
+            )
+        }
 
         database.cachedResourceDao().getPendingSyncResources().forEach { res ->
             val payload = JSONObject().apply {
@@ -869,6 +938,9 @@ class SyncEngine(
         database.lessonDao().physicallyDeleteSyncedDeleted()
         database.emergencyScenarioDao().physicallyDeleteSyncedDeleted()
     }
+
+    private fun safeJsonArray(json: String?): JSONArray =
+        runCatching { JSONArray(json ?: "[]") }.getOrDefault(JSONArray())
 
     private fun serializeQuizQuestions(questions: List<QuizQuestionDto>): String {
         val arr = JSONArray()

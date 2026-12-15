@@ -33,7 +33,10 @@ function handleSyncPull(PDO $pdo, array $cfg): never
     }
 
     $limit = min(max((int) ($_GET['limit'] ?? 500), 1), 1000);
-    $reqUser = extractBearerUser($pdo, $cfg);
+    // Pulling the full dataset requires an authenticated session; anonymous
+    // callers must not be able to scrape exams/answers in bulk.
+    $reqUser = requireAuthUser($pdo, $cfg);
+    enforceRateLimit($pdo, 'pull:' . $reqUser['id'], 120, 600);
     $now = nowMs();
 
     $fetchList = static function (string $sql, array $params) use ($pdo): array {
@@ -74,15 +77,13 @@ function handleSyncPull(PDO $pdo, array $cfg): never
         'SELECT * FROM sms_templates WHERE updated_at_utc > ? ORDER BY updated_at_utc ASC LIMIT ?',
         [$since, $limit]
     ));
-    $attempts = $reqUser
-        ? array_map(
-            static fn($r) => attemptRowToDto($pdo, $r),
-            $fetchList(
-                'SELECT * FROM quiz_attempts WHERE updated_at_utc > ? AND (user_id = ? OR user_national_code = ?) ORDER BY updated_at_utc ASC LIMIT ?',
-                [$since, $reqUser['id'], $reqUser['national_code'], $limit]
-            )
+    $attempts = array_map(
+        static fn($r) => attemptRowToDto($pdo, $r),
+        $fetchList(
+            'SELECT * FROM quiz_attempts WHERE updated_at_utc > ? AND (user_id = ? OR user_national_code = ?) ORDER BY updated_at_utc ASC LIMIT ?',
+            [$since, $reqUser['id'], $reqUser['national_code'], $limit]
         )
-        : [];
+    );
     $syncLog = array_map(static fn($r) => [
         'id' => (string) $r['id'],
         'entityType' => $r['entity_type'],
@@ -121,14 +122,15 @@ function handleSyncPull(PDO $pdo, array $cfg): never
 function handleSyncPush(PDO $pdo, array $cfg): never
 {
     $user = requireAuthUser($pdo, $cfg);
+    enforceRateLimit($pdo, 'push:' . $user['id'], 120, 600);
     $body = readJsonBody();
     $requestId = trim((string) ($body['requestId'] ?? ($_SERVER['HTTP_X_REQUEST_ID'] ?? '')));
     if ($requestId === '') {
         sendJson(['success' => false, 'message' => 'شناسه یکتا (requestId) الزامی است.'], 400);
     }
 
-    $idempStmt = $pdo->prepare('SELECT response_json FROM idempotency_keys WHERE request_id = ? LIMIT 1');
-    $idempStmt->execute([$requestId]);
+    $idempStmt = $pdo->prepare('SELECT response_json FROM idempotency_keys WHERE request_id = ? AND user_id = ? LIMIT 1');
+    $idempStmt->execute([$requestId, $user['id']]);
     $cached = $idempStmt->fetchColumn();
     if ($cached !== false) {
         http_response_code(200);
@@ -391,23 +393,67 @@ function handleSyncPush(PDO $pdo, array $cfg): never
             $stmt->execute([$uuid]);
             $existing = $stmt->fetch();
             if (!$existing) {
+                // Never trust client-supplied scores: recompute from the stored
+                // answer key, exactly like the REST submit endpoint.
+                $examId = (string) ($payload['examId'] ?? '');
+                $quiz = null;
+                if ($examId !== '') {
+                    $qStmt = $pdo->prepare('SELECT * FROM quizzes WHERE id = ? AND is_deleted = 0 LIMIT 1');
+                    $qStmt->execute([$examId]);
+                    $quiz = $qStmt->fetch() ?: null;
+                }
+                $questions = $quiz ? quizRowToDto($pdo, $quiz)['questions'] : [];
+                $rawAnswers = $payload['answersJson'] ?? ($payload['answers'] ?? []);
+                if (is_string($rawAnswers)) {
+                    $rawAnswers = json_decode($rawAnswers, true);
+                }
+                $answers = is_array($rawAnswers) ? $rawAnswers : [];
+                $correct = 0;
+                foreach ($questions as $q) {
+                    $ansVal = $answers[(string) $q['id']] ?? null;
+                    if ($ansVal !== null && (int) $ansVal === (int) $q['correctOptionIndex']) {
+                        $correct++;
+                    }
+                }
+                $total = count($questions);
+                $scorePct = $total > 0 ? (int) floor(($correct * 100) / $total) : 0;
+                $passed = $total > 0 && $scorePct >= (int) (($quiz['pass_threshold'] ?? 0) ?: 60);
+                $completedAt = $now; // client clocks are never trusted
                 $pdo->prepare(
                     'INSERT INTO quiz_attempts (id, quiz_id, quiz_title, user_id, user_national_code, score_percentage, correct_count, total_count, passed, platform, completed_at_utc, version, is_deleted, updated_at_utc)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)'
                 )->execute([
                     $uuid,
-                    (string) ($payload['examId'] ?? ''),
-                    (string) ($payload['examTitle'] ?? ''),
+                    $quiz ? (string) $quiz['id'] : $examId,
+                    $quiz ? (string) $quiz['title'] : (string) ($payload['examTitle'] ?? ''),
                     $user['id'],
                     $user['national_code'],
-                    (int) ($payload['scorePercentage'] ?? 0),
-                    (int) ($payload['correctCount'] ?? 0),
-                    (int) ($payload['totalCount'] ?? 0),
-                    !empty($payload['passed']) ? 1 : 0,
+                    $scorePct,
+                    $correct,
+                    $total,
+                    $passed ? 1 : 0,
                     (string) ($payload['platform'] ?? $platform),
-                    (int) ($payload['completedAt'] ?? $now),
+                    $completedAt,
                     $now,
                 ]);
+                if ($questions) {
+                    $insAns = $pdo->prepare(
+                        'INSERT INTO answers (id, attempt_id, question_id, selected_option_index, is_correct) VALUES (?, ?, ?, ?, ?)'
+                    );
+                    foreach ($questions as $q) {
+                        $sel = isset($answers[(string) $q['id']]) ? (int) $answers[(string) $q['id']] : -1;
+                        if ($sel < 0 || $sel > 9) {
+                            $sel = -1;
+                        }
+                        $insAns->execute([
+                            generateUuid('ans'),
+                            $uuid,
+                            (string) $q['id'],
+                            $sel,
+                            ($sel === (int) $q['correctOptionIndex']) ? 1 : 0,
+                        ]);
+                    }
+                }
                 appendSyncLog($pdo, 'ATTEMPT', $uuid, 'INSERT', $user['id'], $platform, 1, $now);
             }
             $applied[] = ['entityType' => 'ATTEMPT', 'uuid' => $uuid, 'serverId' => $uuid, 'newVersion' => $existing ? (int) $existing['version'] : 1];

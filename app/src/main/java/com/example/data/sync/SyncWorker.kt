@@ -36,7 +36,22 @@ class SyncWorker(
             apiService = MtDevApiClient.apiService
         )
 
-        val outcome = engine.syncNow()
+        var outcome = engine.syncNow(full = true)
+        if (!outcome.success) {
+            // Keep the public catalogue available even when the stored token
+            // is rejected; new courses must still reach the app.
+            val courses = runCatching { MtDevApiClient.publicApiService.getCourses() }.getOrNull()
+            val categories = runCatching { MtDevApiClient.publicApiService.getCategories() }.getOrNull()
+            if (courses?.isSuccessful == true) {
+                runCatching {
+                    engine.applyPublicCatalog(
+                        courses.body().orEmpty(),
+                        categories?.body().orEmpty()
+                    )
+                }
+                outcome = outcome.copy(success = true)
+            }
+        }
         return if (outcome.success) {
             Result.success()
         } else if (runAttemptCount < MAX_RETRIES) {

@@ -192,6 +192,8 @@ fun MainApp(
     val learningCategoryFilter by viewModel.learningCategoryFilter.collectAsStateWithLifecycle()
     val learningOnlySaved by viewModel.learningOnlySaved.collectAsStateWithLifecycle()
     val filteredLearningTopics by viewModel.filteredLearningTopics.collectAsStateWithLifecycle()
+    val allLearningTopics by viewModel.allLearningTopics.collectAsStateWithLifecycle()
+    val lessonCategories by viewModel.lessonCategories.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val lastSyncStatusMessage by viewModel.lastSyncStatusMessage.collectAsStateWithLifecycle()
     val openSyncConflicts by viewModel.openSyncConflicts.collectAsStateWithLifecycle()
@@ -672,7 +674,7 @@ fun MainApp(
                     searchQuery = learningSearchQuery,
                     onSearchQueryChange = { viewModel.setLearningSearchQuery(it) },
                     selectedCategory = learningCategoryFilter,
-                    categories = viewModel.lessonCategories,
+                    categories = lessonCategories,
                     onCategorySelected = { viewModel.setLearningCategoryFilter(it) },
                     onlySavedOffline = learningOnlySaved,
                     onToggleOnlySaved = { viewModel.setLearningOnlySaved(it) },
@@ -693,6 +695,9 @@ fun MainApp(
                     onDownloadResource = { resource -> viewModel.downloadClassResource(context, resource) },
                     onCreateExam = { title, desc, scope, questions ->
                         viewModel.createInstructorExam(title, desc, scope, questions)
+                    },
+                    onCreateCourse = { title, shortDesc, category, points, overview, steps ->
+                        viewModel.createCourse(title, shortDesc, category, points, overview, steps)
                     },
                     onGradeSubmission = { id, score, fb ->
                         viewModel.gradeStudentSubmission(id, score, fb)
@@ -718,7 +723,7 @@ fun MainApp(
                     onQuickQuizCompleted = { topicTitle, correctCount, totalCount ->
                         viewModel.recordQuickQuizCompleted(topicTitle, correctCount, totalCount)
                     },
-                    allTopics = viewModel.learningTopics,
+                    allTopics = allLearningTopics,
                     onMarkTopicCompleted = { topicId ->
                         viewModel.markTopicFinished(topicId)
                     },
@@ -730,7 +735,7 @@ fun MainApp(
 
             composable(AppNavRoutes.FIRST_AID_CATEGORIES) {
                 FirstAidCategoriesScreen(
-                    topics = viewModel.learningTopics,
+                    topics = allLearningTopics,
                     completedTopicIds = userProfile.completedLessonIds,
                     downloadedTopicIds = userProfile.downloadedTopicIds,
                     onMarkTopicCompleted = { topicId -> viewModel.markTopicFinished(topicId) },

@@ -130,6 +130,14 @@ object MtDevApiClient {
         retrofit.create(MtDevApiService::class.java)
     }
 
+    /**
+     * Token-free service for public endpoints (`/courses`, `/categories`,
+     * `/health`). Guarantees the catalogue still loads when a stored JWT is
+     * expired or invalid, instead of failing the whole sync.
+     */
+    val publicApiService: MtDevApiService
+        get() = unauthenticatedService
+
     fun createRetrofit(baseUrl: String = BASE_URL, client: OkHttpClient = okHttpClient): Retrofit {
         val normalizedBaseUrl = if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/"
         return Retrofit.Builder()

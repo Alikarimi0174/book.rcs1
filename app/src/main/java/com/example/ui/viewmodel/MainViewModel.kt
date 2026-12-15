@@ -208,7 +208,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _learningOnlySaved = MutableStateFlow(false)
     val learningOnlySaved: StateFlow<Boolean> = _learningOnlySaved.asStateFlow()
 
-    val lessonCategories: List<String> = listOf("همه") + learningTopics.map { it.category }.distinct()
+    /**
+     * Live category chips. Derived from Room (not the bundled seed), so a course
+     * created on the site or in the app immediately adds its category here.
+     */
+    val lessonCategories: StateFlow<List<String>> =
+        repository.observeLessonCategories()
+            .map { categories -> listOf("همه") + categories.filter { it.isNotBlank() }.distinct() }
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                listOf("همه") + learningTopics.map { it.category }.distinct()
+            )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val filteredLearningTopics: StateFlow<List<Topic>> =
@@ -217,6 +228,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }.flatMapLatest { (query, cat, onlySaved) ->
             repository.searchRoomLessons(query, cat, onlySaved)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), repository.learningTopics)
+
+    /** Unfiltered Room catalogue: used by the category browser and counts. */
+    val allLearningTopics: StateFlow<List<Topic>> =
+        repository.observeAllRoomLessons()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), repository.learningTopics)
 
     // Offline sync & Offline Cache Manager state
     private val _isSyncing = MutableStateFlow(false)
@@ -325,8 +341,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.observeEmergencySmsTemplates(query, category)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), repository.defaultEmergencySmsTemplates)
 
-    // Google Search Grounding with Gemini 2.5 Flash
-    private val geminiSearchService = GeminiSearchService()
+    // Grounded first-aid search proxied through mt-dev.ir (no API key in the APK)
+    private val geminiSearchService = GeminiSearchService(
+        accessTokenProvider = { repository.tokenStorage.getAccessToken() }
+    )
     private val _searchGroundingResult = MutableStateFlow<SearchGroundingResult?>(null)
     val searchGroundingResult: StateFlow<SearchGroundingResult?> = _searchGroundingResult.asStateFlow()
 
@@ -350,6 +368,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         registerNetworkMonitoring()
+        // A restored session must refresh the shared catalogue on launch so
+        // courses created on the site appear without pressing sync first.
+        if (repository.userProfile.value.isLoggedIn) {
+            SyncWorker.enqueueImmediateSync(getApplication(), replaceExisting = false)
+        }
     }
 
     private fun registerNetworkMonitoring() {
@@ -555,6 +578,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isAuthLoading.value = false
             result.onSuccess {
                 _syncMessage.value = "ورود موفق به عنوان ${role.title}"
+                SyncWorker.enqueueImmediateSync(getApplication(), replaceExisting = true)
                 onSuccess()
             }.onFailure { err ->
                 _authErrorMessage.value = err.message ?: "کاربری با این اطلاعات یافت نشد. لطفاً ابتدا ثبت‌نام نمایید."
@@ -605,6 +629,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Instructor Panel Actions
+    fun createCourse(
+        title: String,
+        shortDesc: String,
+        category: String,
+        points: Int,
+        overview: String,
+        steps: List<String>
+    ) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                repository.createCourse(
+                    title = title,
+                    shortDesc = shortDesc,
+                    category = category,
+                    points = points,
+                    overview = overview,
+                    steps = steps
+                )
+            }
+            result.onSuccess { created ->
+                _syncMessage.value = if (created.syncedToServer) {
+                    "دوره «${created.topic.title}» در دسته «${created.topic.category}» ساخته و با سایت همگام شد."
+                } else {
+                    "دوره «${created.topic.title}» به‌صورت محلی ذخیره شد و در اولین اتصال به سرور ارسال می‌شود."
+                }
+            }.onFailure { err ->
+                _syncMessage.value = err.message ?: "خطا در ساخت دوره جدید."
+            }
+        }
+    }
+
     fun addClassResource(
         title: String,
         description: String,
@@ -808,20 +863,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_isSyncing.value) return
         viewModelScope.launch {
             _isSyncing.value = true
-            val syncedLocalCount = repository.syncOfflineProgress()
-            val syncResult = withContext(Dispatchers.IO) {
-                repository.performBidirectionalSync()
-            }
-            _isSyncing.value = false
-            _syncMessage.value = when {
-                syncResult.conflictCount > 0 ->
-                    "همگام‌سازی انجام شد؛ ${syncResult.conflictCount} مورد تداخل برای بررسی مربی در تنظیمات ثبت شد."
-                syncResult.success ->
-                    syncResult.message.ifBlank { "همه اطلاعات با سرور mt-dev.ir همگام‌سازی شد." }
-                syncedLocalCount > 0 ->
-                    "پیشرفت محلی ذخیره شد؛ همگام‌سازی با سرور mt-dev.ir در اتصال بعدی انجام می‌شود."
-                else ->
-                    syncResult.message.ifBlank { "حالت آفلاین فعال است؛ داده‌ها در پایگاه داده محلی Room امن هستند." }
+            try {
+                val syncedLocalCount = runCatching { repository.syncOfflineProgress() }.getOrDefault(0)
+                // Manual sync always pulls from the beginning, so a device clock
+                // that is ahead of the server can never hide new courses.
+                val syncResult = withContext(Dispatchers.IO) {
+                    repository.performBidirectionalSync(full = true)
+                }
+                _syncMessage.value = when {
+                    syncResult.conflictCount > 0 ->
+                        "همگام‌سازی انجام شد؛ ${syncResult.conflictCount} مورد تداخل برای بررسی مربی در تنظیمات ثبت شد."
+                    syncResult.success ->
+                        syncResult.message.ifBlank { "همه اطلاعات با سرور mt-dev.ir همگام‌سازی شد." }
+                    syncedLocalCount > 0 ->
+                        "پیشرفت محلی ذخیره شد؛ همگام‌سازی با سرور mt-dev.ir در اتصال بعدی انجام می‌شود."
+                    else ->
+                        syncResult.message.ifBlank { "حالت آفلاین فعال است؛ داده‌ها در پایگاه داده محلی Room امن هستند." }
+                }
+            } catch (e: Exception) {
+                _syncMessage.value =
+                    "همگام‌سازی ناموفق بود: ${e.message ?: "خطای نامشخص"}. داده‌های محلی حفظ شدند."
+            } finally {
+                // Always release the button, even when the repository throws.
+                _isSyncing.value = false
             }
         }
     }

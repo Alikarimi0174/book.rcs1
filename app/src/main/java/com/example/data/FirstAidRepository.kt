@@ -55,6 +55,7 @@ import com.example.data.local.SyncOperation
 import com.example.data.local.SyncStatus
 import com.example.data.remote.MtDevApiClient
 import com.example.data.remote.QuizSubmitRequestDto
+import com.example.data.remote.TopicDto
 import com.example.data.remote.ServerConnectionResult
 import com.example.data.remote.UpdateProfileRequestDto
 import com.example.data.sync.FileDownloadManager
@@ -88,6 +89,11 @@ import java.util.Locale
 data class RegistrationValidationResult(
     val isValid: Boolean,
     val errorMessage: String?
+)
+
+data class CourseCreationResult(
+    val topic: Topic,
+    val syncedToServer: Boolean
 )
 
 class FirstAidRepository(private val context: Context) {
@@ -571,7 +577,7 @@ class FirstAidRepository(private val context: Context) {
             id = "cpr_topic",
             title = "احیای قلبی ریوی (CPR)",
             shortDesc = "مراحل پایه حفظ حیات در صورت ایست قلبی و تنفسی.",
-            category = "اقدامات حیات‌بخش",
+            category = "احیای قلبی و تنفسی",
             iconName = "cpr",
             points = 60,
             overview = "ایست قلبی وضعیتی است که در آن قلب به طور ناگهانی متوقف شده و خون به مغز نمی‌رسد. شروع سریع ماساژ قلبی شانس زنده ماندن را بیش از دو برابر افزایش می‌دهد. (cpr / cardiac arrest)",
@@ -658,7 +664,7 @@ class FirstAidRepository(private val context: Context) {
             id = "choking_topic",
             title = "خفگی و انسداد راه هوایی",
             shortDesc = "نحوه انجام مانور هایملیک در بزرگسالان و نوزادان.",
-            category = "انسداد تنفسی",
+            category = "انسداد راه هوایی و خفگی",
             iconName = "choking",
             points = 50,
             overview = "خفگی زمانی رخ می‌دهد که لقمه غذا یا جسم خارجی راه نای را مسدود کند. علامت جهانی خفگی قرار دادن دو دست دور گردن است. (choking / heimlich)",
@@ -726,7 +732,7 @@ class FirstAidRepository(private val context: Context) {
             id = "bleeding_topic",
             title = "خونریزی و زخم‌ها",
             shortDesc = "مهار انواع خونریزی‌های سرخرگی، سیاهرگی و شوک ناشی از آن.",
-            category = "تروما و جراحات",
+            category = "کنترل خونریزی و شوک",
             iconName = "bleeding",
             points = 50,
             overview = "از دست دادن بیش از ۲۰ درصد حجم خون می‌تواند منجر به شوک کشنده شود. مهار سریع خونریزی با پانسمان فشاری اولویت امدادی است. (bleeding / hemorrhage)",
@@ -795,7 +801,7 @@ class FirstAidRepository(private val context: Context) {
             id = "burns_topic",
             title = "سوختگی‌ها و تاول‌ها",
             shortDesc = "مراقبت‌های اورژانسی در سوختگی‌های حرارتی، شیمیایی و الکتریکی.",
-            category = "حوادث و تروما",
+            category = "سوختگی‌ها",
             iconName = "burns",
             points = 50,
             overview = "اقدام اولیه در سوختگی خنک کردن فوری با آب خنک روان است تا عمق آسیب بافتی کاهش یابد. (burns / scald)",
@@ -865,7 +871,7 @@ class FirstAidRepository(private val context: Context) {
             id = "fracture_topic",
             title = "شکستگی‌ها و آتل‌بندی",
             shortDesc = "اصول بی‌حرکت‌سازی، آتل‌بندی و مراقبت از شکستگی‌های باز و بسته.",
-            category = "حوادث و تروما",
+            category = "شکستگی و تروما",
             iconName = "fracture",
             points = 55,
             overview = "شکستگی به معنی گسست در تداوم استخوان است. آتل‌بندی صحیح از آسیب به رگ‌ها و اعصاب جلوگیری می‌کند. (fracture / splint)",
@@ -941,7 +947,7 @@ class FirstAidRepository(private val context: Context) {
             id = "poisoning_topic",
             title = "مسمومیت‌ها و گزش حشرات",
             shortDesc = "اقدامات فوری در مسمومیت خوراکی، استنشاقی و نیش حشرات و مارگزیدگی.",
-            category = "فوریت‌های مسمومیت",
+            category = "مسمومیت‌ها و گزش",
             iconName = "poisoning",
             points = 55,
             overview = "در مسمومیت‌های خوراکی یا استنشاقی، سرعت تماس با اورژانس ۱۱۵ و پیشگیری از القای استفراغ غیراصولی حیاتی است.",
@@ -1022,7 +1028,7 @@ class FirstAidRepository(private val context: Context) {
             id = "heatstroke_topic",
             title = "گرمازدگی و سرمازدگی",
             shortDesc = "کنترل شوک حرارتی، گرمازدگی شدید و هیپوترمی در طبیعت و بحران‌ها.",
-            category = "حوادث محیطی",
+            category = "گرما و سرما",
             iconName = "burns",
             points = 50,
             overview = "تغییرات شدید دمای مرکزی بدن (بالای ۴۰ درجه در گرمازدگی یا زیر ۳۵ درجه در سرمازدگی) می‌تواند به سرعت ارگان‌های حیاتی را تهدید کند.",
@@ -2033,12 +2039,66 @@ class FirstAidRepository(private val context: Context) {
         }
     }
 
+    private fun parseTopicSteps(json: String): List<TopicStep> {
+        return try {
+            val arr = JSONArray(json)
+            (0 until arr.length()).mapNotNull { index ->
+                val obj = arr.optJSONObject(index) ?: return@mapNotNull null
+                TopicStep(
+                    stepNumber = obj.optInt("stepNumber", index + 1),
+                    title = obj.optString("title").ifBlank { "گام ${index + 1}" },
+                    description = obj.optString("description"),
+                    caution = obj.optString("caution").ifBlank { null }
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * Build the UI model from the synced Room row so the app shows exactly the
+     * same course text as the website. The bundled seed is only a fallback for
+     * fields the API does not carry (equipment list, video, offline quiz).
+     */
+    private fun lessonEntityToTopic(entity: LessonEntity, fallback: Topic?): Topic {
+        val parsedSteps = parseTopicSteps(entity.stepsJson)
+        return Topic(
+            id = entity.id,
+            title = entity.title.ifBlank { fallback?.title ?: entity.id },
+            shortDesc = entity.shortDesc.ifBlank { fallback?.shortDesc ?: "" },
+            category = entity.category.ifBlank { fallback?.category ?: "همه" },
+            iconName = entity.iconName.ifBlank { fallback?.iconName ?: "med" },
+            points = entity.points,
+            overview = entity.overview.ifBlank { fallback?.overview ?: "" },
+            items = fallback?.items ?: emptyList(),
+            steps = parsedSteps.ifEmpty { fallback?.steps ?: emptyList() },
+            dos = parseStringList(entity.dosJson).ifEmpty { fallback?.dos ?: emptyList() },
+            donts = parseStringList(entity.dontsJson).ifEmpty { fallback?.donts ?: emptyList() },
+            emergencyTips = parseStringList(entity.emergencyTipsJson).ifEmpty { fallback?.emergencyTips ?: emptyList() },
+            videoTutorial = fallback?.videoTutorial,
+            quiz = fallback?.quiz ?: Quiz(
+                id = "quiz_${entity.id}",
+                topicId = entity.id,
+                title = "آزمون ${entity.title}",
+                questions = emptyList()
+            )
+        )
+    }
+
+    /** Categories currently present in Room, so newly synced courses add a chip. */
+    fun observeLessonCategories(): Flow<List<String>> = lessonDao.observeLessonCategories()
+
+    /** Every course in Room, including ones created on the site or in the app. */
+    fun observeAllRoomLessons(): Flow<List<Topic>> =
+        lessonDao.getAllLessons().map { entities ->
+            entities.map { entity -> lessonEntityToTopic(entity, learningTopics.find { it.id == entity.id }) }
+        }
+
     // Room-backed search Flows filtering saved first-aid lessons & emergency scenarios by title or category
     fun searchRoomLessons(query: String, category: String, onlySaved: Boolean = false): Flow<List<Topic>> {
         return lessonDao.searchLessons(query.trim(), category, onlySaved).map { entities ->
-            entities.mapNotNull { entity ->
-                learningTopics.find { it.id == entity.id }
-            }
+            entities.map { entity -> lessonEntityToTopic(entity, learningTopics.find { it.id == entity.id }) }
         }
     }
 
@@ -2049,36 +2109,50 @@ class FirstAidRepository(private val context: Context) {
     ): Flow<List<EmergencyAction>> {
         if (onlySaved) {
             return emergencyProtocolDao.searchProtocols(query.trim(), category, onlySaved = true).map { entities ->
-                entities.map { entity ->
-                    emergencyTopics.find { it.id == entity.id } ?: EmergencyAction(
-                        id = entity.id,
-                        title = entity.title,
-                        subtitle = entity.criticalAction,
-                        targetGroup = entity.targetGroup,
-                        priority = if (entity.severity == "CRITICAL") 1 else 2,
-                        criticalNotice = entity.criticalAction,
-                        steps = parseStringList(entity.stepsJson),
-                        hasCprMetronome = entity.id == "em_unresponsive_abnormal_breathing",
-                        redCrescentTip = entity.emergencyTip,
-                        category = entity.category
-                    )
+                entities.mapNotNull { entity ->
+                    val seed = emergencyTopics.find { it.id == entity.id }
+                    if (seed != null) {
+                        seed
+                    } else {
+                        val steps = parseStringList(entity.stepsJson)
+                        if (steps.isEmpty()) return@mapNotNull null
+                        EmergencyAction(
+                            id = entity.id,
+                            title = entity.title,
+                            subtitle = entity.criticalAction,
+                            targetGroup = entity.targetGroup,
+                            priority = if (entity.severity == "CRITICAL") 1 else 2,
+                            criticalNotice = entity.criticalAction,
+                            steps = steps,
+                            hasCprMetronome = entity.id == "em_unresponsive_abnormal_breathing",
+                            redCrescentTip = entity.emergencyTip,
+                            category = entity.category
+                        )
+                    }
                 }
             }
         }
         return emergencyDao.searchScenarios(query.trim(), category, onlyOffline = true).map { entities ->
-            entities.map { entity ->
-                emergencyTopics.find { it.id == entity.id } ?: EmergencyAction(
-                    id = entity.id,
-                    title = entity.title,
-                    subtitle = entity.subtitle,
-                    targetGroup = entity.targetGroup,
-                    priority = if (entity.severity == "CRITICAL") 1 else 2,
-                    criticalNotice = entity.priorityAction,
-                    steps = parseStringList(entity.stepsJson),
-                    hasCprMetronome = entity.id == "em_unresponsive_abnormal_breathing",
-                    redCrescentTip = parseStringList(entity.warningNotesJson).firstOrNull().orEmpty(),
-                    category = entity.category
-                )
+            entities.mapNotNull { entity ->
+                val seed = emergencyTopics.find { it.id == entity.id }
+                if (seed != null) {
+                    seed
+                } else {
+                    val steps = parseStringList(entity.stepsJson)
+                    if (steps.isEmpty()) return@mapNotNull null
+                    EmergencyAction(
+                        id = entity.id,
+                        title = entity.title,
+                        subtitle = entity.subtitle,
+                        targetGroup = entity.targetGroup,
+                        priority = if (entity.severity == "CRITICAL") 1 else 2,
+                        criticalNotice = entity.priorityAction,
+                        steps = steps,
+                        hasCprMetronome = entity.id == "em_unresponsive_abnormal_breathing",
+                        redCrescentTip = parseStringList(entity.warningNotesJson).firstOrNull().orEmpty(),
+                        category = entity.category
+                    )
+                }
             }
         }
     }
@@ -3291,8 +3365,24 @@ class FirstAidRepository(private val context: Context) {
         return syncedCount
     }
 
-    suspend fun performBidirectionalSync(): SyncRunResult {
-        val result = syncEngine.syncNow()
+    suspend fun performBidirectionalSync(full: Boolean = false): SyncRunResult {
+        var result = syncEngine.syncNow(full = full)
+
+        // The authenticated incremental sync can be rejected (expired token,
+        // 401) while the public catalogue is still readable. Never leave the
+        // app without newly created courses: fall back to GET /api/courses.
+        if (!result.success) {
+            val fallback = refreshPublicCatalog()
+            if (fallback.isSuccess) {
+                val count = fallback.getOrDefault(0)
+                result = result.copy(
+                    success = true,
+                    pulledCount = result.pulledCount + count,
+                    message = "دوره‌ها و دسته‌بندی‌ها از سرور mt-dev.ir دریافت شد (حالت عمومی)."
+                )
+            }
+        }
+
         loadPersistedInstructorContent()
         _lastSyncStatusMessage.value = result.message.ifBlank { tokenStorage.getLastSyncStatusMessage() }
         val current = _userProfile.value
@@ -3304,6 +3394,128 @@ class FirstAidRepository(private val context: Context) {
             )
         )
         return result
+    }
+
+    /**
+     * Download the public course catalogue and write it into Room. This path
+     * needs no Bearer token, so it also works for a guest or an expired login.
+     */
+    suspend fun refreshPublicCatalog(): Result<Int> {
+        return try {
+            val coursesResponse = MtDevApiClient.publicApiService.getCourses()
+            if (!coursesResponse.isSuccessful) {
+                return Result.failure(
+                    IllegalStateException("دریافت دوره‌ها از سرور ناموفق بود (${coursesResponse.code()}).")
+                )
+            }
+            val categoriesResponse = MtDevApiClient.publicApiService.getCategories()
+            val courses = coursesResponse.body().orEmpty()
+            val categories = if (categoriesResponse.isSuccessful) {
+                categoriesResponse.body().orEmpty()
+            } else {
+                emptyList()
+            }
+            val applied = syncEngine.applyPublicCatalog(courses, categories)
+            Result.success(applied)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Create a course from the app. The course is posted to the same shared
+     * `courses` table the website reads, then written to Room so the author
+     * sees it immediately. If the server is unreachable it is stored locally
+     * as PENDING and pushed on the next successful sync.
+     */
+    suspend fun createCourse(
+        title: String,
+        shortDesc: String,
+        category: String,
+        points: Int,
+        overview: String,
+        steps: List<String>,
+        dos: List<String> = emptyList(),
+        donts: List<String> = emptyList(),
+        emergencyTips: List<String> = emptyList()
+    ): Result<CourseCreationResult> {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank()) {
+            return Result.failure(IllegalArgumentException("عنوان دوره الزامی است."))
+        }
+        val cleanCategory = category.trim().ifBlank { "دوره‌های عمومی کمک‌های اولیه" }
+        val cleanSteps = steps.map { it.trim() }.filter { it.isNotBlank() }
+        if (cleanSteps.isEmpty()) {
+            return Result.failure(IllegalArgumentException("حداقل یک گام آموزشی وارد کنید."))
+        }
+
+        val id = "crs_" + UUID.randomUUID().toString().replace("-", "").take(10)
+        val now = System.currentTimeMillis()
+        val dto = TopicDto(
+            id = id,
+            title = cleanTitle,
+            shortDesc = shortDesc.trim(),
+            category = cleanCategory,
+            iconName = "med",
+            points = points.coerceAtLeast(0),
+            overview = overview.trim(),
+            steps = cleanSteps,
+            dos = dos.filter { it.isNotBlank() },
+            donts = donts.filter { it.isNotBlank() },
+            emergencyTips = emergencyTips.filter { it.isNotBlank() },
+            uuid = id,
+            version = 1,
+            updatedAt = now
+        )
+
+        val remote = runCatching { MtDevApiClient.apiService.createCourse(dto) }.getOrNull()
+        val synced = remote?.isSuccessful == true
+        val effective = if (synced) remote?.body() ?: dto else dto
+
+        val stepsJson = JSONArray().apply {
+            effective.steps.forEachIndexed { idx, text ->
+                put(
+                    JSONObject().apply {
+                        put("stepNumber", idx + 1)
+                        put("title", "گام ${idx + 1}")
+                        put("description", text)
+                        put("caution", "")
+                    }
+                )
+            }
+        }.toString()
+
+        val entity = LessonEntity(
+            id = effective.id,
+            title = effective.title,
+            shortDesc = effective.shortDesc,
+            category = effective.category,
+            iconName = effective.iconName,
+            points = effective.points,
+            overview = effective.overview,
+            stepsJson = stepsJson,
+            dosJson = JSONArray(effective.dos).toString(),
+            dontsJson = JSONArray(effective.donts).toString(),
+            emergencyTipsJson = JSONArray(effective.emergencyTips).toString(),
+            isDownloaded = false,
+            isCompleted = false,
+            lastUpdated = effective.updatedAt.takeIf { it > 0 } ?: now,
+            uuid = effective.uuid,
+            syncStatus = if (synced) SyncStatus.SYNCED else SyncStatus.PENDING,
+            operationType = SyncOperation.INSERT,
+            lastModified = now,
+            serverId = if (synced) effective.id else "",
+            version = effective.version.takeIf { it > 0 } ?: 1,
+            isDeleted = false
+        )
+        lessonDao.insertLesson(entity)
+
+        return Result.success(
+            CourseCreationResult(
+                topic = lessonEntityToTopic(entity, null),
+                syncedToServer = synced
+            )
+        )
     }
 
     fun observeOpenConflicts(): Flow<List<SyncConflictEntity>> = syncConflictDao.observeOpenConflicts()

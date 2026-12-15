@@ -918,7 +918,7 @@ private fun AccountAndRoleSettingsCard(
                     Icon(Icons.Default.Cloud, contentDescription = null, tint = appColors.redText, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("راهنمای اتصال به سرور mt-dev.ir و وب‌اپلیکیشن app.mt-dev.ir", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = appColors.textPrimary)
+                        Text("راهنمای اتصال به سرور mt-dev.ir (API) و نسخه وب app.mt-dev.ir", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = appColors.textPrimary)
                         Text("تست پینگ، وضعیت API، همگام‌سازی دوطرفه و کش آفلاین Room", fontSize = 10.sp, color = appColors.textMuted)
                     }
                     Icon(Icons.Default.Language, contentDescription = null, tint = appColors.textMuted, modifier = Modifier.size(16.dp))
@@ -982,7 +982,7 @@ private fun SyncAndConflictCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
-                            text = "همگام‌سازی دوطرفه (mt-dev.ir / app.mt-dev.ir)",
+                            text = "همگام‌سازی دوطرفه (mt-dev.ir/api)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = appColors.textPrimary
@@ -991,6 +991,11 @@ private fun SyncAndConflictCard(
                             text = syncStatusMessage.ifBlank { "آماده همگام‌سازی دوره‌ها، آزمون‌ها و منابع کلاسی" },
                             fontSize = 11.sp,
                             color = appColors.textMuted
+                        )
+                        Text(
+                            text = "مسیر داده‌ها: https://mt-dev.ir/api/sync/pull",
+                            fontSize = 10.sp,
+                            color = appColors.textAccentNavy
                         )
                     }
                 }

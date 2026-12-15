@@ -22,3 +22,8 @@ backend/node_modules/
 backend/data/
 backend/storage/
 
+
+# release signing material
+RELEASE-SIGNING-NOTE.txt
+*.keystore
+*.jks

@@ -118,21 +118,24 @@ fun ClassroomScreen(
     onToggleExamPremium: (String) -> Unit = {},
     allProvinces: List<String> = emptyList(),
     onOpenInstructorRegistration: () -> Unit = {},
+    onCreateCourse: (title: String, shortDesc: String, category: String, points: Int, overview: String, steps: List<String>) -> Unit = { _, _, _, _, _, _ -> },
+    courseCategories: List<String> = emptyList(),
     topModeSwitcherContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: جزوات و فایل‌ها, 1: آزمون‌های مربیان, 2: پنل مربی (اگر مربی باشد)
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Ø¬Ø²ÙˆØ§Øª Ùˆ ÙØ§ÛŒÙ„â€ŒÙ‡Ø§, 1: Ø¢Ø²Ù…ÙˆÙ†â€ŒÙ‡Ø§ÛŒ Ù…Ø±Ø¨ÛŒØ§Ù†, 2: Ù¾Ù†Ù„ Ù…Ø±Ø¨ÛŒ (Ø§Ú¯Ø± Ù…Ø±Ø¨ÛŒ Ø¨Ø§Ø´Ø¯)
     var showAddResourceDialog by remember { mutableStateOf(false) }
     var showCreateExamDialog by remember { mutableStateOf(false) }
+    var showCreateCourseDialog by remember { mutableStateOf(false) }
     var activeGradingSubmission by remember { mutableStateOf<StudentExamSubmission?>(null) }
     var viewingResource by remember { mutableStateOf<ClassResource?>(null) }
 
     val instructorUiState = rememberInstructorPanelUiState()
     val isInstructor = userProfile.role == UserRole.INSTRUCTOR
     val tabs = if (isInstructor) {
-        listOf("جزوات و فایل‌ها", "آزمون‌ها", "پنل اختصاصی مربی")
+        listOf("Ø¬Ø²ÙˆØ§Øª Ùˆ ÙØ§ÛŒÙ„â€ŒÙ‡Ø§", "Ø¢Ø²Ù…ÙˆÙ†â€ŒÙ‡Ø§", "Ù¾Ù†Ù„ Ø§Ø®ØªØµØ§ØµÛŒ Ù…Ø±Ø¨ÛŒ")
     } else {
-        listOf("جزوات و فایل‌ها", "آزمون‌های مربیان")
+        listOf("Ø¬Ø²ÙˆØ§Øª Ùˆ ÙØ§ÛŒÙ„â€ŒÙ‡Ø§", "Ø¢Ø²Ù…ÙˆÙ†â€ŒÙ‡Ø§ÛŒ Ù…Ø±Ø¨ÛŒØ§Ù†")
     }
     val safeSelectedTab = selectedTab.coerceIn(0, tabs.lastIndex)
 
@@ -193,7 +196,7 @@ fun ClassroomScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (isInstructor) "پنل کلاس مربی هلال احمر" else "کلاس آموزش استانی و سراسری",
+                                    text = if (isInstructor) "Ù¾Ù†Ù„ Ú©Ù„Ø§Ø³ Ù…Ø±Ø¨ÛŒ Ù‡Ù„Ø§Ù„ Ø§Ø­Ù…Ø±" else "Ú©Ù„Ø§Ø³ Ø¢Ù…ÙˆØ²Ø´ Ø§Ø³ØªØ§Ù†ÛŒ Ùˆ Ø³Ø±Ø§Ø³Ø±ÛŒ",
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = appColors.textPrimary
@@ -209,7 +212,7 @@ fun ClassroomScreen(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "استان فعالیت: ${userProfile.activityProvince} | دسترسی: مطالب استانی + سراسری",
+                                    text = "Ø§Ø³ØªØ§Ù† ÙØ¹Ø§Ù„ÛŒØª: ${userProfile.activityProvince} | Ø¯Ø³ØªØ±Ø³ÛŒ: Ù…Ø·Ø§Ù„Ø¨ Ø§Ø³ØªØ§Ù†ÛŒ + Ø³Ø±Ø§Ø³Ø±ÛŒ",
                                     fontSize = 12.sp,
                                     color = appColors.textMuted
                                 )
@@ -239,7 +242,7 @@ fun ClassroomScreen(
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = "ثبت‌نام مربی",
+                                            text = "Ø«Ø¨Øªâ€ŒÙ†Ø§Ù… Ù…Ø±Ø¨ÛŒ",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = WhitePure
@@ -254,7 +257,7 @@ fun ClassroomScreen(
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Text(
-                                    text = if (isInstructor) "مربی رسمی" else "فراگیر",
+                                    text = if (isInstructor) "Ù…Ø±Ø¨ÛŒ Ø±Ø³Ù…ÛŒ" else "ÙØ±Ø§Ú¯ÛŒØ±",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = if (isInstructor) appColors.redOnSoftContainer else appColors.navyOnSoftContainer
@@ -300,6 +303,14 @@ fun ClassroomScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Instructor shortcut: create a specialty course that is published to
+        // both the website catalogue and the app in one step.
+        if (isInstructor) {
+            item(key = "classroom_create_course_banner") {
+                CreateCourseBanner(onClick = { showCreateCourseDialog = true })
             }
         }
 
@@ -398,6 +409,18 @@ fun ClassroomScreen(
         )
     }
 
+    // Create Specialty Course Dialog
+    if (showCreateCourseDialog) {
+        CreateCourseDialog(
+            categories = courseCategories,
+            onDismiss = { showCreateCourseDialog = false },
+            onConfirm = { title, desc, category, points, overview, steps ->
+                onCreateCourse(title, desc, category, points, overview, steps)
+                showCreateCourseDialog = false
+            }
+        )
+    }
+
     // Grading Dialog
     if (activeGradingSubmission != null) {
         GradeStudentSubmissionDialog(
@@ -441,13 +464,13 @@ private fun LazyListScope.classResourcesItems(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "بارگذاری جزوه، پاورپوینت یا فایل کلاسی جدید",
+                            text = "Ø¨Ø§Ø±Ú¯Ø°Ø§Ø±ÛŒ Ø¬Ø²ÙˆÙ‡ØŒ Ù¾Ø§ÙˆØ±Ù¾ÙˆÛŒÙ†Øª ÛŒØ§ ÙØ§ÛŒÙ„ Ú©Ù„Ø§Ø³ÛŒ Ø¬Ø¯ÛŒØ¯",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = colors.textPrimary
                         )
                         Text(
-                            text = "پشتیبانی از PDF، پاورپوینت، تصویر و ویدیو • تعیین مجوز دانلود",
+                            text = "Ù¾Ø´ØªÛŒØ¨Ø§Ù†ÛŒ Ø§Ø² PDFØŒ Ù¾Ø§ÙˆØ±Ù¾ÙˆÛŒÙ†ØªØŒ ØªØµÙˆÛŒØ± Ùˆ ÙˆÛŒØ¯ÛŒÙˆ â€¢ ØªØ¹ÛŒÛŒÙ† Ù…Ø¬ÙˆØ² Ø¯Ø§Ù†Ù„ÙˆØ¯",
                             fontSize = 11.sp,
                             color = colors.textMuted
                         )
@@ -466,7 +489,7 @@ private fun LazyListScope.classResourcesItems(
                             tint = WhitePure
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = "افزودن فایل", fontSize = 12.sp, color = WhitePure)
+                        Text(text = "Ø§ÙØ²ÙˆØ¯Ù† ÙØ§ÛŒÙ„", fontSize = 12.sp, color = WhitePure)
                     }
                 }
             }
@@ -476,7 +499,7 @@ private fun LazyListScope.classResourcesItems(
     item(key = "classroom_resources_count") {
         val colors = MaterialTheme.appColors
         Text(
-            text = "جزوات و فایل‌های آموزشی در دسترس شما (${resources.size} مورد)",
+            text = "Ø¬Ø²ÙˆØ§Øª Ùˆ ÙØ§ÛŒÙ„â€ŒÙ‡Ø§ÛŒ Ø¢Ù…ÙˆØ²Ø´ÛŒ Ø¯Ø± Ø¯Ø³ØªØ±Ø³ Ø´Ù…Ø§ (${resources.size} Ù…ÙˆØ±Ø¯)",
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             color = colors.textPrimary,
@@ -513,7 +536,7 @@ private fun LazyListScope.classResourcesItems(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "هنوز فایلی برای استان $userProvince یا سراسری ثبت نشده است.",
+                        text = "Ù‡Ù†ÙˆØ² ÙØ§ÛŒÙ„ÛŒ Ø¨Ø±Ø§ÛŒ Ø§Ø³ØªØ§Ù† $userProvince ÛŒØ§ Ø³Ø±Ø§Ø³Ø±ÛŒ Ø«Ø¨Øª Ù†Ø´Ø¯Ù‡ Ø§Ø³Øª.",
                         fontSize = 13.sp,
                         color = colors.textMuted,
                         textAlign = TextAlign.Center
@@ -611,7 +634,7 @@ fun ClassResourceCard(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "مربی: ${resource.instructorName}",
+                            text = "Ù…Ø±Ø¨ÛŒ: ${resource.instructorName}",
                             fontSize = 11.sp,
                             color = appColors.textMuted
                         )
@@ -635,7 +658,7 @@ fun ClassResourceCard(
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = if (isNationwide) "سراسری" else resource.province,
+                            text = if (isNationwide) "Ø³Ø±Ø§Ø³Ø±ÛŒ" else resource.province,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = WhitePure
@@ -660,7 +683,7 @@ fun ClassResourceCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${resource.fileType} | حجم: ${resource.fileSize}",
+                    text = "${resource.fileType} | Ø­Ø¬Ù…: ${resource.fileSize}",
                     fontSize = 11.sp,
                     color = appColors.textMuted
                 )
@@ -681,7 +704,7 @@ fun ClassResourceCard(
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = if (resource.allowDownload) "مجاز به ذخیره" else "فقط نمایش درون‌برنامه‌ای",
+                            text = if (resource.allowDownload) "Ù…Ø¬Ø§Ø² Ø¨Ù‡ Ø°Ø®ÛŒØ±Ù‡" else "ÙÙ‚Ø· Ù†Ù…Ø§ÛŒØ´ Ø¯Ø±ÙˆÙ†â€ŒØ¨Ø±Ù†Ø§Ù…Ù‡â€ŒØ§ÛŒ",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (resource.allowDownload) appColors.success else appColors.textMuted
@@ -717,7 +740,7 @@ fun ClassResourceCard(
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = "مشاهده در برنامه", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = WhitePure)
+                    Text(text = "Ù…Ø´Ø§Ù‡Ø¯Ù‡ Ø¯Ø± Ø¨Ø±Ù†Ø§Ù…Ù‡", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = WhitePure)
                 }
 
                 if (resource.allowDownload) {
@@ -737,7 +760,7 @@ fun ClassResourceCard(
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = "ذخیره در دستگاه", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(text = "Ø°Ø®ÛŒØ±Ù‡ Ø¯Ø± Ø¯Ø³ØªÚ¯Ø§Ù‡", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -776,13 +799,13 @@ private fun LazyListScope.instructorExamsItems(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "طراحی آزمون کلاسی جدید",
+                            text = "Ø·Ø±Ø§Ø­ÛŒ Ø¢Ø²Ù…ÙˆÙ† Ú©Ù„Ø§Ø³ÛŒ Ø¬Ø¯ÛŒØ¯",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = colors.textPrimary
                         )
                         Text(
-                            text = "طراحی سوالات و ارزیابی نمره فراگیران استان یا کل کشور",
+                            text = "Ø·Ø±Ø§Ø­ÛŒ Ø³ÙˆØ§Ù„Ø§Øª Ùˆ Ø§Ø±Ø²ÛŒØ§Ø¨ÛŒ Ù†Ù…Ø±Ù‡ ÙØ±Ø§Ú¯ÛŒØ±Ø§Ù† Ø§Ø³ØªØ§Ù† ÛŒØ§ Ú©Ù„ Ú©Ø´ÙˆØ±",
                             fontSize = 11.sp,
                             color = colors.textMuted
                         )
@@ -801,7 +824,7 @@ private fun LazyListScope.instructorExamsItems(
                             tint = WhitePure
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = "ساخت آزمون", fontSize = 12.sp, color = WhitePure)
+                        Text(text = "Ø³Ø§Ø®Øª Ø¢Ø²Ù…ÙˆÙ†", fontSize = 12.sp, color = WhitePure)
                     }
                 }
             }
@@ -811,7 +834,7 @@ private fun LazyListScope.instructorExamsItems(
     item(key = "classroom_exams_count") {
         val colors = MaterialTheme.appColors
         Text(
-            text = "آزمون‌های کلاسی برای شما (${exams.size} آزمون)",
+            text = "Ø¢Ø²Ù…ÙˆÙ†â€ŒÙ‡Ø§ÛŒ Ú©Ù„Ø§Ø³ÛŒ Ø¨Ø±Ø§ÛŒ Ø´Ù…Ø§ (${exams.size} Ø¢Ø²Ù…ÙˆÙ†)",
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             color = colors.textPrimary,
@@ -848,7 +871,7 @@ private fun LazyListScope.instructorExamsItems(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "آزمونی برای استان ${userProfile.activityProvince} یا سراسری فعال نیست.",
+                        text = "Ø¢Ø²Ù…ÙˆÙ†ÛŒ Ø¨Ø±Ø§ÛŒ Ø§Ø³ØªØ§Ù† ${userProfile.activityProvince} ÛŒØ§ Ø³Ø±Ø§Ø³Ø±ÛŒ ÙØ¹Ø§Ù„ Ù†ÛŒØ³Øª.",
                         fontSize = 13.sp,
                         color = colors.textMuted,
                         textAlign = TextAlign.Center
@@ -946,7 +969,7 @@ fun InstructorExamCard(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "طراح: ${exam.instructorName} (${exam.instructorProvince})",
+                            text = "Ø·Ø±Ø§Ø­: ${exam.instructorName} (${exam.instructorProvince})",
                             fontSize = 11.sp,
                             color = appColors.textMuted
                         )
@@ -962,7 +985,7 @@ fun InstructorExamCard(
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = if (isNationwide) "سراسری" else exam.instructorProvince,
+                            text = if (isNationwide) "Ø³Ø±Ø§Ø³Ø±ÛŒ" else exam.instructorProvince,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = WhitePure
@@ -976,7 +999,7 @@ fun InstructorExamCard(
                             color = appColors.borderSubtle
                         ) {
                             Text(
-                                text = "غیرفعال موقت",
+                                text = "ØºÛŒØ±ÙØ¹Ø§Ù„ Ù…ÙˆÙ‚Øª",
                                 fontSize = 9.sp,
                                 color = appColors.textMuted,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1012,14 +1035,14 @@ fun InstructorExamCard(
                             Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = GoldBadge, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "دسترسی ویژه کلاسی به بانک نمونه سوالات",
+                                text = "Ø¯Ø³ØªØ±Ø³ÛŒ ÙˆÛŒÚ˜Ù‡ Ú©Ù„Ø§Ø³ÛŒ Ø¨Ù‡ Ø¨Ø§Ù†Ú© Ù†Ù…ÙˆÙ†Ù‡ Ø³ÙˆØ§Ù„Ø§Øª",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = appColors.textPrimary
                             )
                         }
                         Text(
-                            text = "نیازمند کد کلاسی / بورسیه",
+                            text = "Ù†ÛŒØ§Ø²Ù…Ù†Ø¯ Ú©Ø¯ Ú©Ù„Ø§Ø³ÛŒ / Ø¨ÙˆØ±Ø³ÛŒÙ‡",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = appColors.redText
@@ -1038,7 +1061,7 @@ fun InstructorExamCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "${exam.questions.size} سوال • زمان: ${exam.timeLimitMinutes} دقیقه",
+                    text = "${exam.questions.size} Ø³ÙˆØ§Ù„ â€¢ Ø²Ù…Ø§Ù†: ${exam.timeLimitMinutes} Ø¯Ù‚ÛŒÙ‚Ù‡",
                     fontSize = 11.sp,
                     color = appColors.textMuted
                 )
@@ -1055,7 +1078,7 @@ fun InstructorExamCard(
                             ),
                             modifier = Modifier.height(36.dp)
                         ) {
-                            Text(text = "غیرفعال توسط مربی", fontSize = 11.sp)
+                            Text(text = "ØºÛŒØ±ÙØ¹Ø§Ù„ ØªÙˆØ³Ø· Ù…Ø±Ø¨ÛŒ", fontSize = 11.sp)
                         }
                     }
                     exam.isPremium && !isUnlocked -> {
@@ -1070,7 +1093,7 @@ fun InstructorExamCard(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(imageVector = Icons.Default.Lock, contentDescription = null, tint = WhitePure, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(text = "فعال‌سازی دسترسی آزمون", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = WhitePure)
+                                Text(text = "ÙØ¹Ø§Ù„â€ŒØ³Ø§Ø²ÛŒ Ø¯Ø³ØªØ±Ø³ÛŒ Ø¢Ø²Ù…ÙˆÙ†", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = WhitePure)
                             }
                         }
                     }
@@ -1083,7 +1106,7 @@ fun InstructorExamCard(
                                 .height(36.dp)
                                 .testTag("start_exam_${exam.id}")
                         ) {
-                            Text(text = "شروع آزمون", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = WhitePure)
+                            Text(text = "Ø´Ø±ÙˆØ¹ Ø¢Ø²Ù…ÙˆÙ†", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = WhitePure)
                         }
                     }
                 }
@@ -1132,13 +1155,13 @@ fun CreateInstructorExamDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "طراحی آزمون کلاسی جدید",
+                        text = "Ø·Ø±Ø§Ø­ÛŒ Ø¢Ø²Ù…ÙˆÙ† Ú©Ù„Ø§Ø³ÛŒ Ø¬Ø¯ÛŒØ¯",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = appColors.textPrimary
                     )
                     IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "بستن", tint = appColors.textMuted)
+                        Icon(imageVector = Icons.Default.Close, contentDescription = "Ø¨Ø³ØªÙ†", tint = appColors.textMuted)
                     }
                 }
 
@@ -1147,8 +1170,8 @@ fun CreateInstructorExamDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("عنوان آزمون", fontSize = 12.sp) },
-                    placeholder = { Text("مثال: کوییز کلاسی احیای قلبی ریوی", fontSize = 11.sp) },
+                    label = { Text("Ø¹Ù†ÙˆØ§Ù† Ø¢Ø²Ù…ÙˆÙ†", fontSize = 12.sp) },
+                    placeholder = { Text("Ù…Ø«Ø§Ù„: Ú©ÙˆÛŒÛŒØ² Ú©Ù„Ø§Ø³ÛŒ Ø§Ø­ÛŒØ§ÛŒ Ù‚Ù„Ø¨ÛŒ Ø±ÛŒÙˆÛŒ", fontSize = 11.sp) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
@@ -1158,7 +1181,7 @@ fun CreateInstructorExamDialog(
                 OutlinedTextField(
                     value = description,
                     onValueChange = { description = it },
-                    label = { Text("توضیحات و راهنمای شرکت در آزمون", fontSize = 12.sp) },
+                    label = { Text("ØªÙˆØ¶ÛŒØ­Ø§Øª Ùˆ Ø±Ø§Ù‡Ù†Ù…Ø§ÛŒ Ø´Ø±Ú©Øª Ø¯Ø± Ø¢Ø²Ù…ÙˆÙ†", fontSize = 12.sp) },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2
                 )
@@ -1167,7 +1190,7 @@ fun CreateInstructorExamDialog(
 
                 // Scope
                 Text(
-                    text = "محدوده برگزاری آزمون:",
+                    text = "Ù…Ø­Ø¯ÙˆØ¯Ù‡ Ø¨Ø±Ú¯Ø²Ø§Ø±ÛŒ Ø¢Ø²Ù…ÙˆÙ†:",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = appColors.textPrimary
@@ -1182,7 +1205,7 @@ fun CreateInstructorExamDialog(
                         FilterChip(
                             selected = selectedScope == ScopeType.PROVINCIAL,
                             onClick = { selectedScope = ScopeType.PROVINCIAL },
-                            label = { Text("فقط استان من ($userProvince)", fontSize = 11.sp) },
+                            label = { Text("ÙÙ‚Ø· Ø§Ø³ØªØ§Ù† Ù…Ù† ($userProvince)", fontSize = 11.sp) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = appColors.redSoftContainer,
                                 selectedLabelColor = appColors.redOnSoftContainer,
@@ -1195,7 +1218,7 @@ fun CreateInstructorExamDialog(
                         FilterChip(
                             selected = selectedScope == ScopeType.NATIONWIDE,
                             onClick = { selectedScope = ScopeType.NATIONWIDE },
-                            label = { Text("سراسری کشور", fontSize = 11.sp) },
+                            label = { Text("Ø³Ø±Ø§Ø³Ø±ÛŒ Ú©Ø´ÙˆØ±", fontSize = 11.sp) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = appColors.navySoftContainer,
                                 selectedLabelColor = appColors.navyOnSoftContainer,
@@ -1211,7 +1234,7 @@ fun CreateInstructorExamDialog(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "سوال نمونه برای آزمون:",
+                    text = "Ø³ÙˆØ§Ù„ Ù†Ù…ÙˆÙ†Ù‡ Ø¨Ø±Ø§ÛŒ Ø¢Ø²Ù…ÙˆÙ†:",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = appColors.textPrimary
@@ -1221,8 +1244,8 @@ fun CreateInstructorExamDialog(
                 OutlinedTextField(
                     value = q1Text,
                     onValueChange = { q1Text = it },
-                    label = { Text("متن سوال", fontSize = 11.sp) },
-                    placeholder = { Text("مثال: نسبت ماساژ به تنفس در احیای بزرگسال چقدر است؟", fontSize = 10.sp) },
+                    label = { Text("Ù…ØªÙ† Ø³ÙˆØ§Ù„", fontSize = 11.sp) },
+                    placeholder = { Text("Ù…Ø«Ø§Ù„: Ù†Ø³Ø¨Øª Ù…Ø§Ø³Ø§Ú˜ Ø¨Ù‡ ØªÙ†ÙØ³ Ø¯Ø± Ø§Ø­ÛŒØ§ÛŒ Ø¨Ø²Ø±Ú¯Ø³Ø§Ù„ Ú†Ù‚Ø¯Ø± Ø§Ø³ØªØŸ", fontSize = 10.sp) },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1231,8 +1254,8 @@ fun CreateInstructorExamDialog(
                 OutlinedTextField(
                     value = q1Opt0,
                     onValueChange = { q1Opt0 = it },
-                    label = { Text("گزینه ۱ (صحیح)", fontSize = 11.sp) },
-                    placeholder = { Text("۳۰ ماساژ به ۲ تنفس", fontSize = 10.sp) },
+                    label = { Text("Ú¯Ø²ÛŒÙ†Ù‡ Û± (ØµØ­ÛŒØ­)", fontSize = 11.sp) },
+                    placeholder = { Text("Û³Û° Ù…Ø§Ø³Ø§Ú˜ Ø¨Ù‡ Û² ØªÙ†ÙØ³", fontSize = 10.sp) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(6.dp))
@@ -1240,8 +1263,8 @@ fun CreateInstructorExamDialog(
                 OutlinedTextField(
                     value = q1Opt1,
                     onValueChange = { q1Opt1 = it },
-                    label = { Text("گزینه ۲", fontSize = 11.sp) },
-                    placeholder = { Text("۱۵ ماساژ به ۲ تنفس", fontSize = 10.sp) },
+                    label = { Text("Ú¯Ø²ÛŒÙ†Ù‡ Û²", fontSize = 11.sp) },
+                    placeholder = { Text("Û±Ûµ Ù…Ø§Ø³Ø§Ú˜ Ø¨Ù‡ Û² ØªÙ†ÙØ³", fontSize = 10.sp) },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(6.dp))
@@ -1249,8 +1272,8 @@ fun CreateInstructorExamDialog(
                 OutlinedTextField(
                     value = q1Opt2,
                     onValueChange = { q1Opt2 = it },
-                    label = { Text("گزینه ۳", fontSize = 11.sp) },
-                    placeholder = { Text("فقط ماساژ بدون تنفس", fontSize = 10.sp) },
+                    label = { Text("Ú¯Ø²ÛŒÙ†Ù‡ Û³", fontSize = 11.sp) },
+                    placeholder = { Text("ÙÙ‚Ø· Ù…Ø§Ø³Ø§Ú˜ Ø¨Ø¯ÙˆÙ† ØªÙ†ÙØ³", fontSize = 10.sp) },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1264,18 +1287,18 @@ fun CreateInstructorExamDialog(
                 Button(
                     onClick = {
                         if (title.isBlank()) {
-                            error = "عنوان آزمون نمی‌تواند خالی باشد."
+                            error = "Ø¹Ù†ÙˆØ§Ù† Ø¢Ø²Ù…ÙˆÙ† Ù†Ù…ÛŒâ€ŒØªÙˆØ§Ù†Ø¯ Ø®Ø§Ù„ÛŒ Ø¨Ø§Ø´Ø¯."
                             return@Button
                         }
                         if (q1Text.isBlank()) {
-                            error = "متن سوال اول آزمون نمی‌تواند خالی باشد."
+                            error = "Ù…ØªÙ† Ø³ÙˆØ§Ù„ Ø§ÙˆÙ„ Ø¢Ø²Ù…ÙˆÙ† Ù†Ù…ÛŒâ€ŒØªÙˆØ§Ù†Ø¯ Ø®Ø§Ù„ÛŒ Ø¨Ø§Ø´Ø¯."
                             return@Button
                         }
                         val opt0 = q1Opt0.trim()
                         val opt1 = q1Opt1.trim()
                         val opt2 = q1Opt2.trim()
                         if (opt0.isBlank() || opt1.isBlank() || opt2.isBlank()) {
-                            error = "لطفاً هر ۳ گزینه سوال را تکمیل کنید."
+                            error = "Ù„Ø·ÙØ§Ù‹ Ù‡Ø± Û³ Ú¯Ø²ÛŒÙ†Ù‡ Ø³ÙˆØ§Ù„ Ø±Ø§ ØªÚ©Ù…ÛŒÙ„ Ú©Ù†ÛŒØ¯."
                             return@Button
                         }
                         val optionsList = listOfNotNull(
@@ -1289,7 +1312,7 @@ fun CreateInstructorExamDialog(
                             questionText = q1Text.trim(),
                             options = optionsList,
                             correctOptionIndex = q1Correct.coerceIn(0, optionsList.lastIndex),
-                            explanation = "پاسخ صحیح: ${optionsList[q1Correct.coerceIn(0, optionsList.lastIndex)]}"
+                            explanation = "Ù¾Ø§Ø³Ø® ØµØ­ÛŒØ­: ${optionsList[q1Correct.coerceIn(0, optionsList.lastIndex)]}"
                         )
                         error = null
                         onConfirm(title.trim(), description.trim(), selectedScope, listOf(question))
@@ -1298,7 +1321,7 @@ fun CreateInstructorExamDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = RedPrimary),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("confirm_create_exam")
                 ) {
-                    Text(text = "ایجاد آزمون کلاسی", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = WhitePure)
+                    Text(text = "Ø§ÛŒØ¬Ø§Ø¯ Ø¢Ø²Ù…ÙˆÙ† Ú©Ù„Ø§Ø³ÛŒ", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = WhitePure)
                 }
             }
         }
@@ -1337,13 +1360,13 @@ fun GradeStudentSubmissionDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "ثبت نمره و ارزیابی فراگیر",
+                        text = "Ø«Ø¨Øª Ù†Ù…Ø±Ù‡ Ùˆ Ø§Ø±Ø²ÛŒØ§Ø¨ÛŒ ÙØ±Ø§Ú¯ÛŒØ±",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = appColors.textPrimary
                     )
                     IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "بستن", tint = appColors.textMuted)
+                        Icon(imageVector = Icons.Default.Close, contentDescription = "Ø¨Ø³ØªÙ†", tint = appColors.textMuted)
                     }
                 }
 
@@ -1359,18 +1382,18 @@ fun GradeStudentSubmissionDialog(
                 ) {
                     Column {
                         Text(
-                            text = "نام فراگیر: ${submission.studentName}",
+                            text = "Ù†Ø§Ù… ÙØ±Ø§Ú¯ÛŒØ±: ${submission.studentName}",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = appColors.textPrimary
                         )
                         Text(
-                            text = "کد ملی: ${submission.studentNationalCode} | استان: ${submission.studentProvince}",
+                            text = "Ú©Ø¯ Ù…Ù„ÛŒ: ${submission.studentNationalCode} | Ø§Ø³ØªØ§Ù†: ${submission.studentProvince}",
                             fontSize = 11.sp,
                             color = appColors.textMuted
                         )
                         Text(
-                            text = "آزمون: ${submission.examTitle}",
+                            text = "Ø¢Ø²Ù…ÙˆÙ†: ${submission.examTitle}",
                             fontSize = 11.sp,
                             color = appColors.textAccentNavy
                         )
@@ -1386,13 +1409,13 @@ fun GradeStudentSubmissionDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "نمره اختصاص داده شده:",
+                        text = "Ù†Ù…Ø±Ù‡ Ø§Ø®ØªØµØ§Øµ Ø¯Ø§Ø¯Ù‡ Ø´Ø¯Ù‡:",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = appColors.textPrimary
                     )
                     Text(
-                        text = "${scoreSlider.toInt()} از ۱۰۰",
+                        text = "${scoreSlider.toInt()} Ø§Ø² Û±Û°Û°",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = appColors.redText
@@ -1416,8 +1439,8 @@ fun GradeStudentSubmissionDialog(
                 OutlinedTextField(
                     value = feedback,
                     onValueChange = { feedback = it },
-                    label = { Text("بازخورد و راهنمایی مربی برای فراگیر", fontSize = 12.sp) },
-                    placeholder = { Text("مثال: پاسخ‌ها بسیار خوب بود، در بخش ماساژ قلبی دقت بیشتری شود.", fontSize = 11.sp) },
+                    label = { Text("Ø¨Ø§Ø²Ø®ÙˆØ±Ø¯ Ùˆ Ø±Ø§Ù‡Ù†Ù…Ø§ÛŒÛŒ Ù…Ø±Ø¨ÛŒ Ø¨Ø±Ø§ÛŒ ÙØ±Ø§Ú¯ÛŒØ±", fontSize = 12.sp) },
+                    placeholder = { Text("Ù…Ø«Ø§Ù„: Ù¾Ø§Ø³Ø®â€ŒÙ‡Ø§ Ø¨Ø³ÛŒØ§Ø± Ø®ÙˆØ¨ Ø¨ÙˆØ¯ØŒ Ø¯Ø± Ø¨Ø®Ø´ Ù…Ø§Ø³Ø§Ú˜ Ù‚Ù„Ø¨ÛŒ Ø¯Ù‚Øª Ø¨ÛŒØ´ØªØ±ÛŒ Ø´ÙˆØ¯.", fontSize = 11.sp) },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 3
                 )
@@ -1432,7 +1455,248 @@ fun GradeStudentSubmissionDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = RedPrimary),
                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("confirm_grade_submission")
                 ) {
-                    Text(text = "ثبت نمره و ارسال برای فراگیر", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = WhitePure)
+                    Text(text = "Ø«Ø¨Øª Ù†Ù…Ø±Ù‡ Ùˆ Ø§Ø±Ø³Ø§Ù„ Ø¨Ø±Ø§ÛŒ ÙØ±Ø§Ú¯ÛŒØ±", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = WhitePure)
+                }
+            }
+        }
+    }
+}
+
+// Banner: create a new specialty course (published to site + app)
+@Composable
+private fun CreateCourseBanner(onClick: () -> Unit) {
+    val colors = MaterialTheme.appColors
+    Card(
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = colors.cardSurface),
+        border = if (colors.isDark) androidx.compose.foundation.BorderStroke(1.dp, colors.borderSubtle) else null,
+        elevation = CardDefaults.cardElevation(2.dp),
+        modifier = Modifier
+            .widthIn(max = 840.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("create_course_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "ساخت دوره تخصصی جدید",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = "دوره در دسته انتخابی ثبت و همزمان در سایت و اپلیکیشن نمایش داده می‌شود",
+                    fontSize = 11.sp,
+                    color = colors.textMuted
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Button(
+                onClick = onClick,
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = RedPrimary),
+                modifier = Modifier.testTag("add_course_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = WhitePure
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(text = "افزودن دوره جدید", fontSize = 12.sp, color = WhitePure)
+            }
+        }
+    }
+}
+
+// Dialog: create a new specialty course
+@Composable
+fun CreateCourseDialog(
+    categories: List<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (title: String, shortDesc: String, category: String, points: Int, overview: String, steps: List<String>) -> Unit
+) {
+    val appColors = MaterialTheme.appColors
+    val availableCategories = remember(categories) { categories.filter { it.isNotBlank() && it != "همه" } }
+    var title by remember { mutableStateOf("") }
+    var shortDesc by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(availableCategories.firstOrNull().orEmpty()) }
+    var customCategory by remember { mutableStateOf("") }
+    var pointsText by remember { mutableStateOf("60") }
+    var overview by remember { mutableStateOf("") }
+    var stepsText by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = appColors.cardSurface),
+            border = if (appColors.isDark) androidx.compose.foundation.BorderStroke(1.dp, appColors.borderSubtle) else null,
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "افزودن دوره جدید",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = appColors.textPrimary
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                        Icon(imageVector = Icons.Default.Close, contentDescription = "بستن", tint = appColors.textMuted)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("عنوان دوره", fontSize = 12.sp) },
+                    placeholder = { Text("مثال: کمک‌های اولیه در حوادث جاده‌ای", fontSize = 11.sp) },
+                    modifier = Modifier.fillMaxWidth().testTag("course_title_field"),
+                    singleLine = true
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = shortDesc,
+                    onValueChange = { shortDesc = it },
+                    label = { Text("توضیح کوتاه", fontSize = 12.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = "دسته‌بندی دوره:",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = appColors.textPrimary
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+
+                if (availableCategories.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(availableCategories) { category ->
+                            FilterChip(
+                                selected = customCategory.isBlank() && selectedCategory == category,
+                                onClick = {
+                                    selectedCategory = category
+                                    customCategory = ""
+                                },
+                                label = { Text(category, fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = appColors.redSoftContainer,
+                                    selectedLabelColor = appColors.redOnSoftContainer,
+                                    containerColor = appColors.cardSurface,
+                                    labelColor = appColors.textPrimary
+                                )
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+
+                OutlinedTextField(
+                    value = customCategory,
+                    onValueChange = { customCategory = it },
+                    label = { Text("یا نام دسته جدید (اختیاری)", fontSize = 12.sp) },
+                    placeholder = { Text("مثلاً: دوره‌های تخصصی امداد", fontSize = 11.sp) },
+                    modifier = Modifier.fillMaxWidth().testTag("course_category_field"),
+                    singleLine = true
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = pointsText,
+                    onValueChange = { pointsText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("امتیاز دوره", fontSize = 12.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = overview,
+                    onValueChange = { overview = it },
+                    label = { Text("معرفی دوره", fontSize = 12.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = stepsText,
+                    onValueChange = { stepsText = it },
+                    label = { Text("گام‌های آموزشی (هر گام در یک خط)", fontSize = 12.sp) },
+                    placeholder = { Text("گام اول\nگام دوم\nگام سوم", fontSize = 11.sp) },
+                    modifier = Modifier.fillMaxWidth().testTag("course_steps_field"),
+                    minLines = 4
+                )
+
+                if (error != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(text = error!!, fontSize = 11.sp, color = appColors.redOnSoftContainer)
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Button(
+                    onClick = {
+                        val steps = stepsText.lines().map { it.trim() }.filter { it.isNotBlank() }
+                        val category = customCategory.trim().ifBlank { selectedCategory }
+                        when {
+                            title.isBlank() -> error = "عنوان دوره را وارد کنید."
+                            steps.isEmpty() -> error = "حداقل یک گام آموزشی وارد کنید."
+                            category.isBlank() -> error = "یک دسته‌بندی انتخاب یا نام دسته جدید را وارد کنید."
+                            else -> onConfirm(
+                                title.trim(),
+                                shortDesc.trim(),
+                                category,
+                                pointsText.toIntOrNull() ?: 60,
+                                overview.trim(),
+                                steps
+                            )
+                        }
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = RedPrimary),
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("confirm_create_course")
+                ) {
+                    Text(
+                        text = "ثبت دوره و انتشار در سایت و اپلیکیشن",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = WhitePure
+                    )
                 }
             }
         }

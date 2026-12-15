@@ -1,7 +1,6 @@
 package com.example.data
 
 import android.util.Log
-import com.example.BuildConfig
 import com.example.model.SearchGroundingResult
 import com.example.model.SearchSourceItem
 import kotlinx.coroutines.Dispatchers
@@ -10,11 +9,20 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-class GeminiSearchService {
+/**
+ * Grounded first-aid knowledge search.
+ *
+ * The Gemini API key is held only on the mt-dev.ir server; the app calls the
+ * authenticated `/api/ai/search` proxy. If the proxy is unreachable we fall back
+ * to the built-in Red Crescent knowledge base.
+ */
+class GeminiSearchService(
+    private val baseUrl: String = "https://mt-dev.ir/api/",
+    private val accessTokenProvider: () -> String = { "" }
+) {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -24,47 +32,21 @@ class GeminiSearchService {
     private val mediaType = "application/json; charset=utf-8".toMediaType()
 
     suspend fun searchWithGrounding(userQuery: String): SearchGroundingResult = withContext(Dispatchers.IO) {
-        val apiKey = try {
-            BuildConfig.GEMINI_API_KEY
+        val token = try {
+            accessTokenProvider()
         } catch (_: Exception) {
             ""
         }
-
-        // If API key is empty or placeholder, return comprehensive Red Crescent grounded knowledge fallback
-        if (apiKey.isBlank() || apiKey == "MY_GEMINI_API_KEY") {
+        if (token.isBlank()) {
             return@withContext getLocalGroundedAnswer(userQuery)
         }
 
-        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
-
-        val requestBodyJson = JSONObject().apply {
-            // Contents
-            val contentsArray = JSONArray().apply {
-                val contentObj = JSONObject().apply {
-                    val partsArray = JSONArray().apply {
-                        val partObj = JSONObject().apply {
-                            put("text", "به عنوان متخصص راهنمای اورژانس و کمک‌های اولیه، به این سوال به زبان فارسی پاسخ دقیق و به‌روز بدهید: $userQuery")
-                        }
-                        put(partObj)
-                    }
-                    put("parts", partsArray)
-                }
-                put(contentObj)
-            }
-            put("contents", contentsArray)
-
-            // Tools with Google Search Grounding
-            val toolsArray = JSONArray().apply {
-                val searchToolObj = JSONObject().apply {
-                    put("googleSearch", JSONObject())
-                }
-                put(searchToolObj)
-            }
-            put("tools", toolsArray)
-        }
+        val endpoint = baseUrl.trimEnd('/') + "/ai/search"
+        val requestBodyJson = JSONObject().apply { put("query", userQuery) }
 
         val request = Request.Builder()
             .url(endpoint)
+            .header("Authorization", "Bearer $token")
             .post(requestBodyJson.toString().toRequestBody(mediaType))
             .build()
 
@@ -73,36 +55,21 @@ class GeminiSearchService {
                 Triple(response.isSuccessful, response.code, response.body?.string() ?: "")
             }
             if (!isSuccessful) {
-                Log.w("GeminiSearchService", "API call failed with HTTP $code: $responseBody")
+                Log.w("GeminiSearchService", "Proxy call failed with HTTP $code")
                 return@withContext getLocalGroundedAnswer(userQuery)
             }
 
             val json = JSONObject(responseBody)
-            val candidates = json.optJSONArray("candidates")
-            if (candidates == null || candidates.length() == 0) {
-                return@withContext getLocalGroundedAnswer(userQuery)
-            }
-
-            val firstCandidate = candidates.getJSONObject(0)
-            val content = firstCandidate.optJSONObject("content")
-            val parts = content?.optJSONArray("parts")
-            val answerText = parts?.optJSONObject(0)?.optString("text") ?: ""
-
+            val answerText = json.optString("answer", "")
             val sources = mutableListOf<SearchSourceItem>()
-            val groundingMetadata = firstCandidate.optJSONObject("groundingMetadata")
-            if (groundingMetadata != null) {
-                val groundingChunks = groundingMetadata.optJSONArray("groundingChunks")
-                if (groundingChunks != null) {
-                    for (i in 0 until groundingChunks.length()) {
-                        val chunk = groundingChunks.getJSONObject(i)
-                        val web = chunk.optJSONObject("web")
-                        if (web != null) {
-                            val title = web.optString("title", "منبع وب هلال احمر و امداد")
-                            val uri = web.optString("uri", "https://rcs.ir")
-                            if (sources.none { it.uri == uri }) {
-                                sources.add(SearchSourceItem(title = title, uri = uri))
-                            }
-                        }
+            val sourceArray = json.optJSONArray("sources")
+            if (sourceArray != null) {
+                for (i in 0 until sourceArray.length()) {
+                    val item = sourceArray.optJSONObject(i) ?: continue
+                    val title = item.optString("title", "منبع وب هلال احمر و امداد")
+                    val uri = item.optString("uri", "https://rcs.ir")
+                    if (uri.isNotBlank() && sources.none { it.uri == uri }) {
+                        sources.add(SearchSourceItem(title = title, uri = uri))
                     }
                 }
             }

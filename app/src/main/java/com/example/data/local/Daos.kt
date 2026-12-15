@@ -31,6 +31,9 @@ interface LessonDao {
     )
     fun searchLessons(query: String, category: String, onlySaved: Boolean = false): Flow<List<LessonEntity>>
 
+    @Query("SELECT DISTINCT category FROM lessons WHERE isDeleted = 0 AND category != '' ORDER BY category ASC")
+    fun observeLessonCategories(): Flow<List<String>>
+
     @Query("SELECT * FROM lessons WHERE id = :id LIMIT 1")
     suspend fun getLessonById(id: String): LessonEntity?
 

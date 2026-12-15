@@ -17,6 +17,9 @@ return [
     'jwt_secret'       => 'CHANGE_ME_TO_A_LONG_RANDOM_64_CHAR_SECRET',
     'file_sign_secret' => 'CHANGE_ME_TO_ANOTHER_LONG_RANDOM_64_CHAR_SECRET',
 
+    // کلید Gemini فقط روی سرور نگهداری می‌شود و هرگز در اپلیکیشن قرار نمی‌گیرد.
+    'gemini_api_key'   => 'CHANGE_ME_GEMINI_API_KEY',
+
     // مسیر پوشه امن فایل‌ها خارج از public_html
     'storage_dir' => '/home/mtdir/Helal-storage/resources',
 ];

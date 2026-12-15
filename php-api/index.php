@@ -40,6 +40,7 @@ try {
 
     // Auth
     if ($method === 'POST' && $route === '/auth/check-duplicate') {
+        enforceRateLimit($pdo, 'checkdup:' . clientIp(), 60, 300);
         $b = readJsonBody();
         $nat = normalizeDigits((string) ($b['nationalCode'] ?? ''));
         $mob = normalizeDigits((string) ($b['mobileNumber'] ?? ''));
@@ -57,11 +58,14 @@ try {
     }
 
     if ($method === 'POST' && $route === '/auth/register') {
+        enforceRateLimit($pdo, 'register:' . clientIp(), 10, 3600);
         $b = readJsonBody();
         $nat = normalizeDigits((string) ($b['nationalCode'] ?? ''));
         $mob = normalizeDigits((string) ($b['mobileNumber'] ?? ''));
         $fullName = trim((string) ($b['fullName'] ?? ''));
-        $role = in_array($b['role'] ?? '', ['STUDENT', 'INSTRUCTOR', 'ADMIN'], true) ? $b['role'] : 'STUDENT';
+        // Never allow self-service ADMIN creation. Privileged roles are granted
+        // only from the server/manager, never from the request body.
+        $role = (($b['role'] ?? '') === 'INSTRUCTOR') ? 'INSTRUCTOR' : 'STUDENT';
 
         if (!isValidIranianNationalCode($nat)) {
             sendJson(['success' => false, 'message' => 'کد ملی ۱۰ رقمی معتبر نیست.'], 400);
@@ -86,6 +90,18 @@ try {
         $byMob = $sMob->fetch();
 
         if ($byNat && $byNat['mobile_number'] === $mob) {
+            // If the account has a password, it must be proven before any update
+            // or token issuance. Never allow the request body to set ADMIN.
+            if (!empty($byNat['password_hash'])) {
+                $supplied = (string) ($b['password'] ?? '');
+                if ($supplied === '' || !password_verify($supplied, (string) $byNat['password_hash'])) {
+                    sendJson(['success' => false, 'message' => 'برای بروزرسانی این حساب رمز عبور صحیح لازم است.'], 401);
+                }
+            }
+            $assignedRole = (string) $byNat['role'];
+            $assignedLicense = in_array($assignedRole, ['INSTRUCTOR', 'ADMIN'], true)
+                ? (string) ($b['licenseId'] ?? $byNat['license_id'] ?? '')
+                : (string) ($byNat['license_id'] ?? '');
             $now = nowMs();
             $newVer = (int) $byNat['version'] + 1;
             $pdo->prepare(
@@ -94,8 +110,8 @@ try {
                 $fullName,
                 (string) ($b['birthPlace'] ?? $byNat['birth_place']),
                 (string) ($b['activityProvince'] ?? $byNat['activity_province']),
-                $role,
-                (string) ($b['licenseId'] ?? $byNat['license_id'] ?? ''),
+                $assignedRole,
+                $assignedLicense,
                 $newVer,
                 $now,
                 $byNat['id'],
@@ -150,6 +166,7 @@ try {
     }
 
     if ($method === 'POST' && $route === '/auth/login') {
+        enforceRateLimit($pdo, 'login:' . clientIp(), 20, 300);
         $b = readJsonBody();
         $nat = normalizeDigits((string) ($b['nationalCode'] ?? ''));
         $mob = normalizeDigits((string) ($b['mobileNumber'] ?? ''));
@@ -163,8 +180,11 @@ try {
         if ($reqRole !== '' && $user['role'] !== $reqRole && $user['role'] !== 'ADMIN') {
             sendJson(['success' => false, 'message' => 'نقش کاربری انتخاب‌شده با حساب ثبت‌شده مطابقت ندارد.'], 403);
         }
-        if (!empty($user['password_hash']) && !empty($b['password']) && !password_verify((string) $b['password'], (string) $user['password_hash'])) {
-            sendJson(['success' => false, 'message' => 'رمز عبور نادرست است.'], 401);
+        if (!empty($user['password_hash'])) {
+            $supplied = (string) ($b['password'] ?? '');
+            if ($supplied === '' || !password_verify($supplied, (string) $user['password_hash'])) {
+                sendJson(['success' => false, 'message' => 'رمز عبور نادرست است.'], 401);
+            }
         }
         $tokens = issueSessionTokens($pdo, $cfg, $user);
         sendJson([
@@ -177,6 +197,7 @@ try {
     }
 
     if ($method === 'POST' && $route === '/auth/refresh') {
+        enforceRateLimit($pdo, 'refresh:' . clientIp(), 60, 600);
         $b = readJsonBody();
         $hash = hash('sha256', (string) ($b['refreshToken'] ?? ''));
         $stmt = $pdo->prepare('SELECT * FROM refresh_tokens WHERE token_hash = ? AND revoked = 0 LIMIT 1');
@@ -229,6 +250,77 @@ try {
         $stmt = $pdo->prepare('SELECT * FROM users WHERE id = ? LIMIT 1');
         $stmt->execute([$user['id']]);
         sendJson(serializeUserDto($stmt->fetch()));
+    }
+
+    // AI first-aid search (Gemini key stays on the server; never in the app bundle)
+    if ($method === 'POST' && $route === '/ai/search') {
+        $user = requireAuthUser($pdo, $cfg);
+        enforceRateLimit($pdo, 'ai:' . $user['id'], 30, 3600, 'تعداد جستجوهای شما زیاد است. کمی بعد دوباره تلاش کنید.');
+        $b = readJsonBody();
+        $query = trim((string) ($b['query'] ?? ''));
+        $queryLen = function_exists('mb_strlen') ? mb_strlen($query, 'UTF-8') : strlen($query);
+        if ($query === '' || $queryLen > 500) {
+            sendJson(['success' => false, 'message' => 'عبارت جستجو نامعتبر است.'], 400);
+        }
+        $key = (string) ($cfg['gemini_api_key'] ?? (getenv('GEMINI_API_KEY') ?: ''));
+        if ($key === '') {
+            sendJson(['success' => false, 'message' => 'سرویس جستجوی هوشمند هنوز پیکربندی نشده است.'], 503);
+        }
+        $prompt = 'به عنوان متخصص راهنمای اورژانس و کمک‌های اولیه، به این سوال به زبان فارسی پاسخ دقیق و به‌روز بدهید: ' . $query;
+        $payload = json_encode([
+            'contents' => [['parts' => [['text' => $prompt]]]],
+            'tools' => [['googleSearch' => (object) []]],
+        ], JSON_UNESCAPED_UNICODE);
+        $url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' . rawurlencode($key);
+        $raw = '';
+        if (function_exists('curl_init')) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $payload,
+                CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+                CURLOPT_TIMEOUT => 25,
+            ]);
+            $raw = (string) curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            if ($code < 200 || $code >= 300) {
+                sendJson(['success' => false, 'message' => 'سرویس هوش مصنوعی در دسترس نیست.'], 502);
+            }
+        } else {
+            $ctx = stream_context_create(['http' => [
+                'method' => 'POST',
+                'header' => "Content-Type: application/json\r\n",
+                'content' => $payload,
+                'timeout' => 25,
+            ]]);
+            $raw = (string) @file_get_contents($url, false, $ctx);
+            if ($raw === '') {
+                sendJson(['success' => false, 'message' => 'سرویس هوش مصنوعی در دسترس نیست.'], 502);
+            }
+        }
+        $json = json_decode($raw, true);
+        $answer = (string) ($json['candidates'][0]['content']['parts'][0]['text'] ?? '');
+        $sources = [];
+        $chunks = $json['candidates'][0]['groundingMetadata']['groundingChunks'] ?? [];
+        if (is_array($chunks)) {
+            foreach ($chunks as $chunk) {
+                $web = $chunk['web'] ?? null;
+                if (!is_array($web) || empty($web['uri'])) {
+                    continue;
+                }
+                $sources[] = [
+                    'title' => (string) ($web['title'] ?? 'منبع وب'),
+                    'uri' => (string) $web['uri'],
+                ];
+            }
+        }
+        sendJson([
+            'success' => true,
+            'answer' => $answer !== '' ? $answer : 'اطلاعات امدادی برای این موضوع دریافت شد.',
+            'sources' => $sources,
+        ]);
     }
 
     // Categories
@@ -490,6 +582,8 @@ try {
 
     // Quizzes & Attempts
     if ($method === 'GET' && $route === '/quizzes') {
+        $user = requireAuthUser($pdo, $cfg);
+        enforceRateLimit($pdo, 'quizlist:' . $user['id'], 120, 600);
         $rows = $pdo->query('SELECT * FROM quizzes WHERE is_deleted = 0 ORDER BY updated_at_utc DESC')->fetchAll();
         sendJson(array_map(static fn($r) => quizRowToDto($pdo, $r), $rows));
     }
@@ -532,6 +626,8 @@ try {
     if (preg_match('#^/quizzes/([^/]+)$#', $route, $m)) {
         $qid = urldecode($m[1]);
         if ($method === 'GET') {
+            $viewer = requireAuthUser($pdo, $cfg);
+            enforceRateLimit($pdo, 'quizget:' . $viewer['id'], 120, 600);
             $s = $pdo->prepare('SELECT * FROM quizzes WHERE id = ? AND is_deleted = 0 LIMIT 1');
             $s->execute([$qid]);
             $row = $s->fetch();
@@ -579,6 +675,7 @@ try {
 
     if ($method === 'POST' && preg_match('#^/quizzes/([^/]+)/submit$#', $route, $m)) {
         $user = requireAuthUser($pdo, $cfg);
+        enforceRateLimit($pdo, 'submit:' . $user['id'], 40, 600);
         $qid = urldecode($m[1]);
         $s = $pdo->prepare('SELECT * FROM quizzes WHERE id = ? AND is_deleted = 0 LIMIT 1');
         $s->execute([$qid]);
@@ -586,12 +683,23 @@ try {
         if (!$quiz) {
             sendJson(['success' => false, 'message' => 'آزمون یافت نشد.'], 404);
         }
+        // Paid quizzes require a verified purchase (or staff access) before scoring.
+        if ((int) ($quiz['is_premium'] ?? 0) === 1 && !in_array($user['role'] ?? '', ['INSTRUCTOR', 'ADMIN'], true)) {
+            $paidStmt = $pdo->prepare("SELECT 1 FROM wp_mt_lms_payments WHERE quiz_id = ? AND status = 'paid' AND (mobile = ? OR customer_name = ?) LIMIT 1");
+            $paidStmt->execute([$quiz['id'], (string) $user['mobile_number'], (string) $user['full_name']]);
+            if (!$paidStmt->fetchColumn()) {
+                sendJson(['success' => false, 'message' => 'برای شرکت در این آزمون باید پرداخت را تکمیل کنید.'], 402);
+            }
+        }
         $b = readJsonBody();
         $attId = (string) ($b['attemptUuid'] ?? generateUuid('att'));
         $exStmt = $pdo->prepare('SELECT * FROM quiz_attempts WHERE id = ? LIMIT 1');
         $exStmt->execute([$attId]);
         $existingAtt = $exStmt->fetch();
         if ($existingAtt) {
+            if ((string) $existingAtt['user_id'] !== (string) $user['id']) {
+                sendJson(['success' => false, 'message' => 'این شناسه تلاش متعلق به کاربر دیگری است.'], 403);
+            }
             sendJson(attemptRowToDto($pdo, $existingAtt));
         }
 
@@ -608,7 +716,16 @@ try {
         $total = count($questions);
         $scorePct = $total > 0 ? (int) floor(($correct * 100) / $total) : 0;
         $passed = $scorePct >= (int) ($quiz['pass_threshold'] ?: 60);
-        $now = (int) ($b['completedAt'] ?? nowMs());
+        $completedAt = (int) ($b['completedAt'] ?? nowMs());
+        $serverNow = nowMs();
+        // Do not trust client clocks: keep it within the last 30 days and never future.
+        if ($completedAt <= 0 || $completedAt > $serverNow) {
+            $completedAt = $serverNow;
+        }
+        if ($completedAt < $serverNow - (30 * 24 * 3600 * 1000)) {
+            $completedAt = $serverNow;
+        }
+        $now = $completedAt;
         $platform = ($b['platform'] ?? '') === 'ANDROID' ? 'ANDROID' : 'WEB';
 
         $pdo->prepare(
@@ -674,11 +791,21 @@ try {
 
         $uploaded = !empty($_FILES) ? reset($_FILES) : null;
         if (is_array($uploaded) && ($uploaded['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+            if ((int) ($uploaded['size'] ?? 0) > 15 * 1024 * 1024) {
+                sendJson(['success' => false, 'message' => 'حجم فایل بیش از حد مجاز (۱۵ مگابایت) است.'], 413);
+            }
             $bytes = file_get_contents((string) $uploaded['tmp_name']);
             $fileName = sanitizeFilename((string) ($uploaded['name'] ?? 'resource.bin'));
             $mimeType = (string) ($uploaded['type'] ?: 'application/octet-stream');
         } elseif (!empty($meta['fileBase64']) && !empty($meta['fileName'])) {
-            $bytes = base64_decode((string) $meta['fileBase64']) ?: '';
+            $rawB64 = (string) $meta['fileBase64'];
+            if (strlen($rawB64) > 21 * 1024 * 1024) {
+                sendJson(['success' => false, 'message' => 'حجم فایل بیش از حد مجاز است.'], 413);
+            }
+            $bytes = base64_decode($rawB64, true);
+            if ($bytes === false) {
+                sendJson(['success' => false, 'message' => 'محتوای فایل Base64 نامعتبر است.'], 400);
+            }
             $fileName = sanitizeFilename((string) $meta['fileName']);
             $mimeType = (string) ($meta['mimeType'] ?? 'application/octet-stream');
         } else {
@@ -686,6 +813,17 @@ try {
             $fileName = sanitizeFilename((string) ($meta['fileName'] ?? (($meta['id'] ?? 'resource') . '.txt')));
             $mimeType = (string) ($meta['mimeType'] ?? 'text/plain; charset=utf-8');
         }
+
+        if (strlen((string) $bytes) > 15 * 1024 * 1024) {
+            sendJson(['success' => false, 'message' => 'حجم فایل بیش از حد مجاز است.'], 413);
+        }
+        // Never serve uploads as active HTML/JS/SVG from the site origin.
+        $mimeBase = strtolower(trim(explode(';', $mimeType)[0]));
+        $dangerousMime = ['text/html', 'application/xhtml+xml', 'application/xml', 'text/xml', 'image/svg+xml', 'application/javascript', 'text/javascript', 'application/x-javascript', 'application/x-httpd-php', 'application/x-php'];
+        if (in_array($mimeBase, $dangerousMime, true)) {
+            $mimeType = 'application/octet-stream';
+        }
+        $fileName = preg_replace('/\.(php\d?|phtml|phar|htaccess|html?|svg|js)$/i', '.bin', $fileName) ?: $fileName;
 
         $now = nowMs();
         $id = (string) ($meta['id'] ?? generateUuid('res'));
@@ -740,6 +878,13 @@ try {
         $row = $stmt->fetch();
         if (!$row) {
             sendJson(['success' => false, 'message' => 'فایل درخواستی یافت نشد.'], 404);
+        }
+        // Signed download links are only minted for files the caller may access.
+        if (!(int) ($row['allow_download'] ?? 1)) {
+            $viewer = extractBearerUser($pdo, $cfg);
+            if (!$viewer || !in_array($viewer['role'] ?? '', ['INSTRUCTOR', 'ADMIN'], true)) {
+                sendJson(['success' => false, 'message' => 'دسترسی به این فایل محدود است.'], 403);
+            }
         }
         $signed = signJwt(['sub' => $row['file_id'], 'scope' => 'file_download'], (string) ($cfg['file_sign_secret'] ?: $cfg['jwt_secret']), 600);
         sendJson([
@@ -810,6 +955,8 @@ try {
             }
         }
         header('Content-Type: ' . (($resRow['mime_type'] ?? '') ?: 'application/octet-stream'));
+        header('Content-Disposition: attachment; filename="' . rawurlencode((string) ($resRow['file_name'] ?? basename($target))) . '"');
+        header('X-Content-Type-Options: nosniff');
         header('Content-Length: ' . (string) filesize($target));
         readfile($target);
         exit;

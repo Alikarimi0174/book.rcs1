@@ -145,11 +145,11 @@ class AppFeaturesRobolectricTest {
         // Filter lessons by category
         val airwayLessons = repository.searchRoomLessons(
             query = "",
-            category = "انسداد تنفسی",
+            category = "انسداد راه هوایی و خفگی",
             onlySaved = false
         ).first()
         assertTrue(airwayLessons.isNotEmpty())
-        assertTrue(airwayLessons.all { it.category == "انسداد تنفسی" })
+        assertTrue(airwayLessons.all { it.category == "انسداد راه هوایی و خفگی" })
 
         // English & Persian keyword search across Room lessons and scenarios ('burns', 'fracture', 'choking')
         assertTrue(repository.searchRoomLessons(query = "burns", category = "همه", onlySaved = false).first().isNotEmpty())

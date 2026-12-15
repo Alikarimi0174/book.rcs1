@@ -402,7 +402,7 @@ export function createExpressServer({
     const cleanNat = normalizeDigits(body.nationalCode);
     const cleanMob = normalizeDigits(body.mobileNumber);
     const fullName = String(body.fullName || '').trim();
-    const role = ['STUDENT', 'INSTRUCTOR', 'ADMIN'].includes(body.role) ? body.role : 'STUDENT';
+    const role = body.role === 'INSTRUCTOR' ? 'INSTRUCTOR' : 'STUDENT';
 
     if (!isValidIranianNationalCode(cleanNat)) {
       return res.status(400).json({ success: false, message: 'کد ملی ۱۰ رقمی معتبر نیست.' });
@@ -421,6 +421,16 @@ export function createExpressServer({
     const existingByMob = db.prepare(`SELECT * FROM users WHERE mobile_number = ?`).get(cleanMob);
 
     if (existingByNat && existingByNat.mobile_number === cleanMob) {
+      if (existingByNat.password_hash) {
+        const supplied = String(body.password || '');
+        if (!supplied || !verifyPassword(supplied, existingByNat.password_hash)) {
+          return res.status(401).json({ success: false, message: 'برای بروزرسانی این حساب رمز عبور صحیح لازم است.' });
+        }
+      }
+      const assignedRole = String(existingByNat.role);
+      const assignedLicense = ['INSTRUCTOR', 'ADMIN'].includes(assignedRole)
+        ? String(body.licenseId || existingByNat.license_id || '')
+        : String(existingByNat.license_id || '');
       const now = Date.now();
       const newVer = Number(existingByNat.version) + 1;
       db.prepare(
@@ -429,7 +439,8 @@ export function createExpressServer({
         fullName,
         String(body.birthPlace || existingByNat.birth_place),
         String(body.activityProvince || existingByNat.activity_province),
-        role,
+        assignedRole,
+        assignedLicense,
         String(body.licenseId || existingByNat.license_id || ''),
         newVer,
         now,
@@ -495,8 +506,11 @@ export function createExpressServer({
     if (requestedRole && user.role !== requestedRole && user.role !== 'ADMIN') {
       return res.status(403).json({ success: false, message: 'نقش کاربری انتخاب‌شده با حساب ثبت‌شده مطابقت ندارد.' });
     }
-    if (user.password_hash && body.password && !verifyPassword(body.password, user.password_hash)) {
-      return res.status(401).json({ success: false, message: 'رمز عبور نادرست است.' });
+    if (user.password_hash) {
+      const supplied = String(body.password || '');
+      if (!supplied || !verifyPassword(supplied, user.password_hash)) {
+        return res.status(401).json({ success: false, message: 'رمز عبور نادرست است.' });
+      }
     }
 
     const { accessToken, refreshToken } = issueSessionTokens(user);
@@ -949,6 +963,9 @@ export function createExpressServer({
     const attemptId = body.attemptUuid || generateUuid('att');
     const existingAttempt = db.prepare(`SELECT * FROM quiz_attempts WHERE id = ?`).get(attemptId);
     if (existingAttempt) {
+      if (String(existingAttempt.user_id) !== String(req.user.id)) {
+        return res.status(403).json({ success: false, message: 'این شناسه تلاش متعلق به کاربر دیگری است.' });
+      }
       return res.json(attemptRowToDto(existingAttempt));
     }
 
@@ -963,7 +980,7 @@ export function createExpressServer({
     const totalCount = questions.length;
     const scorePercentage = totalCount > 0 ? Math.floor((correctCount * 100) / totalCount) : 0;
     const passed = scorePercentage >= Number(quiz.pass_threshold || 60);
-    const now = Number(body.completedAt || Date.now());
+    const now = Date.now();
     const platform = body.platform === 'ANDROID' ? 'ANDROID' : 'WEB';
 
     db.prepare(`
@@ -1044,6 +1061,9 @@ export function createExpressServer({
 
     const limit = Math.min(Math.max(Number(req.query.limit || 500), 1), 1000);
     const reqUser = extractBearerUser(req);
+    if (!reqUser) {
+      return res.status(401).json({ success: false, message: 'برای همگام‌سازی وارد حساب خود شوید.' });
+    }
     const now = Date.now();
 
     const categories = db
@@ -1084,14 +1104,12 @@ export function createExpressServer({
       .prepare(`SELECT * FROM sms_templates WHERE updated_at > ? ORDER BY updated_at ASC LIMIT ?`)
       .all(since, limit)
       .map(smsRowToDto);
-    const attempts = reqUser
-      ? db
-          .prepare(
-            `SELECT * FROM quiz_attempts WHERE updated_at > ? AND (user_id = ? OR user_national_code = ?) ORDER BY updated_at ASC LIMIT ?`
-          )
-          .all(since, reqUser.id, reqUser.national_code, limit)
-          .map(attemptRowToDto)
-      : [];
+    const attempts = db
+      .prepare(
+        `SELECT * FROM quiz_attempts WHERE updated_at > ? AND (user_id = ? OR user_national_code = ?) ORDER BY updated_at ASC LIMIT ?`
+      )
+      .all(since, reqUser.id, reqUser.national_code, limit)
+      .map(attemptRowToDto);
     const syncLog = db
       .prepare(
         `SELECT seq, entity_type, entity_uuid, operation, platform, version, updated_at FROM sync_log WHERE updated_at > ? ORDER BY updated_at ASC LIMIT ?`
@@ -1384,23 +1402,38 @@ export function createExpressServer({
       } else if (ch.entityType === 'ATTEMPT') {
         const existing = db.prepare(`SELECT * FROM quiz_attempts WHERE id = ?`).get(uuid);
         if (!existing) {
+          const quiz = db.prepare(`SELECT * FROM quizzes WHERE id = ? AND is_deleted = 0`).get(String(payload.examId || ''));
+          const questions = quiz ? safeParseArray(quiz.questions_json) : [];
+          let answers = {};
+          try {
+            answers = typeof payload.answersJson === 'string' ? JSON.parse(payload.answersJson) : (payload.answers || {});
+          } catch (_) {
+            answers = {};
+          }
+          let correctCount = 0;
+          for (const q of questions) {
+            if (Number(answers[String(q.id)]) === Number(q.correctOptionIndex)) correctCount++;
+          }
+          const totalCount = questions.length;
+          const scorePercentage = totalCount > 0 ? Math.floor((correctCount * 100) / totalCount) : 0;
+          const passed = totalCount > 0 && scorePercentage >= Number((quiz && quiz.pass_threshold) || 60);
           db.prepare(`
             INSERT INTO quiz_attempts
             (id, exam_id, exam_title, user_id, user_national_code, score_percentage, correct_count, total_count, passed, answers_json, platform, completed_at, version, is_deleted, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)
           `).run(
             uuid,
-            String(payload.examId || ''),
-            String(payload.examTitle || ''),
+            quiz ? quiz.id : String(payload.examId || ''),
+            quiz ? quiz.title : String(payload.examTitle || ''),
             user.id,
             user.national_code,
-            Number(payload.scorePercentage || 0),
-            Number(payload.correctCount || 0),
-            Number(payload.totalCount || 0),
-            payload.passed ? 1 : 0,
-            String(payload.answersJson || '{}'),
+            scorePercentage,
+            correctCount,
+            totalCount,
+            passed ? 1 : 0,
+            JSON.stringify(answers),
             String(payload.platform || platform),
-            Number(payload.completedAt || now),
+            now,
             now
           );
           appendSyncLog(db, { entityType: 'ATTEMPT', entityUuid: uuid, operation: 'INSERT', actorUserId: user.id, platform, version: 1, updatedAt: now });
